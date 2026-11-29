@@ -39,7 +39,7 @@ Dashboard, Payment, Access and Logs report or list; they do not tune scoring or 
 ## Features
 
 **Scoring**
-- Trust rating from 1–100 across 56 checks, each with a cost you control and a "how often it fired on your traffic" column to tune against
+- Trust rating from 1–100 across 57 checks, each with a cost you control and a "how often it fired on your traffic" column to tune against
 - Scoring Profiles (Balanced / Cautious / Strict) that set every cost at once, with Custom appearing on its own the moment you change a row
 - Identity — disposable and role email addresses, domains that cannot receive mail, fake-looking addresses, ZIP/state mismatches, USPS verification via Smarty, drop-address velocity
 - Network — IP blocklist, temporary blocks, datacenter and VPN detection, geolocation mismatch

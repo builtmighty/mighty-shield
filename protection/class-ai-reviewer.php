@@ -158,7 +158,7 @@ class ai_reviewer {
         // declined card -- the block checkout runs this hook on every PUT that
         // updates it, which is every field the shopper edits, and each one
         // was a paid call to the model for the same order.
-        if( $request instanceof \WP_REST_Request && $request->get_method() !== 'POST' ) return;
+        if( ! store_api::is_placing( $request ) ) return;
 
         $this->review( self::snapshot_from_order( $order ), $order );
 
@@ -435,7 +435,11 @@ class ai_reviewer {
         $order->add_order_note( 'MightyShield: ' . $note );
         $order->save();
 
-        if( settings::get( 'mshield_ai_notify_admin' ) === 'yes' ) {
+        // Through alerts_enabled(), so the per-notification switch on the
+        // Logs tab reaches this one too. It used to read the master option
+        // directly, which is why it was the only alert that could not be
+        // turned off on its own.
+        if( settings::alerts_enabled( 'ai_order' ) ) {
             self::notify_admin( $order, $pending['rating'], $pending['reasons'] );
         }
 
@@ -1002,7 +1006,7 @@ class ai_reviewer {
         );
 
         wp_mail(
-            settings::notification_recipients(),
+            settings::notification_recipients( 'ai_order' ),
             sprintf(
                 /* translators: 1: order number, 2: rating out of 100. */
                 __( '[MightyShield] AI rated order #%1$d at %2$d/100', 'mighty-shield' ),

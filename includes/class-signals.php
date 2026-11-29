@@ -270,10 +270,32 @@ class signals {
             'weight' => 100.0,
             'floor'  => 'rejected',
         ],
+        // 70 and no floor, where this was 100 and a refusal.
+        //
+        // The floor rule above says a floor is for signals a legitimate
+        // shopper essentially cannot trip. webdriver === true passes the
+        // letter of that and fails its purpose: a real attacker sets it false,
+        // it is one line, and every anti-detect toolkit does it by default.
+        // The only traffic the floor ever refused was HONEST automation --
+        // the merchant's own Selenium smoke test, an accessibility crawler, a
+        // privacy extension that stubs navigator. It refused precisely the
+        // population that does not lie and never touched the one that does.
+        //
+        // The weight had to come down with the floor, or the change would
+        // have been nothing: at 100 the penalty alone put trust at 1, and
+        // even a fully vouched customer's credit is capped at 15 under an
+        // anomaly this size, so the order was refused on the arithmetic with
+        // or without the floor. At 70 a first-time order lands at 30 and a
+        // vouched one at 45 -- both High, which is a hold and a human, and
+        // the right answer to "the browser says it is being driven". A real
+        // bot trips other checks alongside this one and still crosses.
+        //
+        // captcha_failed keeps its floor: that verdict comes back from
+        // Cloudflare or Google server-to-server, not from the page.
         'device_automated' => [
             'group'  => 'behavior',
-            'weight' => 100.0,
-            'floor'  => 'rejected',
+            'weight' => 70.0,
+            'floor'  => 'none',
         ],
         'captcha_failed' => [
             'group'  => 'behavior',
@@ -477,10 +499,25 @@ class signals {
         ],
 
         // History.
-        // 80: it refused on its own before, so it still does.
+        // 55, matching velocity_emails, which makes the same "this address has
+        // been busy" claim on better evidence.
+        //
+        // It was 80, justified only as "it refused on its own before, so it
+        // still does" -- which is a compatibility decision, not a scoring one.
+        // 80 put it inside the rejected band unaided, and it makes the WEAKEST
+        // claim of anything in this group: attempts, not distinct identities
+        // and not completed orders. email_root_velocity (52) names one inbox.
+        // velocity_emails (55) names ten addresses behind one connection.
+        // This one counts form submissions from an IPv4 that may be an entire
+        // office. The note above velocity_emails about shared addresses argues
+        // for valuing per-IP claims LESS, and this was the exception.
+        //
+        // rate_limiter::assess_checkout_rate() now scales confidence by how
+        // far past the cap the address is, so the weight is a ceiling reached
+        // at double the cap rather than a price paid on the first attempt over.
         'rate_limited' => [
             'group'  => 'history',
-            'weight' => 80.0,
+            'weight' => 55.0,
             'floor'  => 'none',
         ],
         'velocity_emails' => [

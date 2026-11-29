@@ -181,11 +181,15 @@ class checkout_timing {
      * Empty when there is no session to bind to, so a token issued in that
      * state still verifies rather than costing a real shopper trust.
      *
+     * Public because device_fingerprint binds its own marker to the same
+     * value. Two definitions of "this visitor's session" would be two things
+     * that could drift apart.
+     *
      * @since   3.0.0
      *
      * @return  string
      */
-    private static function session_key() {
+    public static function session_key() {
 
         if( ! function_exists( 'WC' ) || ! WC()->session || ! method_exists( WC()->session, 'get_customer_id' ) ) return '';
 

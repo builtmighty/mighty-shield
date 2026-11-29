@@ -40,7 +40,25 @@ class rate_limiter {
      */
     public function check_checkout_rate() {
 
-        $ip = ip_utils::get_client_ip();
+        self::assess_checkout_rate( ip_utils::get_client_ip(), 'classic_checkout' );
+
+    }
+
+    /**
+     * Score one checkout attempt against the per-address cap.
+     *
+     * One method, two checkouts. This logic was written twice -- once here and
+     * once inside store_api::validate() -- and the copies had already drifted:
+     * the block checkout charged rate_limited on top of ip_temp_blocked while
+     * classic charged only the block. Two thin adapters over one assessor is
+     * how cookie_check already handles the same problem.
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $ip         Client IP.
+     * @param   string  $source     Log label: 'classic_checkout' or 'store_api'.
+     */
+    public static function assess_checkout_rate( $ip, $source ) {
 
         // A temporary block costs trust; it does not turn anyone away.
         //
@@ -54,37 +72,51 @@ class rate_limiter {
         //
         // The floor came off this signal earlier; the refusal here outlived it
         // and was doing the same job by another route.
-        if( $this->is_temp_blocked( $ip ) ) {
+        //
+        // A blocked address is not ALSO counted against the rate limit: the
+        // two are the same evidence.
+        if( self::is_temp_blocked( $ip ) ) {
 
             risk_context::add( 'ip_temp_blocked', 'IP is under a temporary block' );
 
-            db::log_event( $ip, 'classic_checkout', 'flagged', 'Temporarily blocked IP' );
+            db::log_event( $ip, $source, 'flagged', 'Temporarily blocked IP' );
 
             return;
 
         }
 
-        // Check rate limit.
         $limit  = (int) settings::get( 'mshield_rate_checkout_limit' );
         $window = (int) settings::get( 'mshield_rate_checkout_window' );
 
-        $identifier = md5( ip_utils::rate_key( $ip ) . '|checkout' );
-        $count = db::increment_rate_limit( $identifier, 'checkout', $window );
+        // A cap of zero or less is not a cap of zero attempts.
+        if( $limit < 1 ) return;
 
-        // Also a score. The cap still turns a shopper away on a store that has
-        // not touched the setting -- rate_limited is worth 80, which is inside
-        // the rejected band on its own -- but it is the engine that turns them
-        // away, and the merchant can see and change the number on the Scoring
-        // tab instead of discovering it in this file.
-        if( $count > $limit ) {
+        $count = db::increment_rate_limit( md5( ip_utils::rate_key( $ip ) . '|checkout' ), 'checkout', $window );
 
-            risk_context::add( 'rate_limited', "Checkout rate limit exceeded: {$count}/{$limit}" );
+        if( $count <= $limit ) return;
 
-            db::log_event( $ip, 'classic_checkout', 'rate_limited', "Checkout rate limit exceeded: {$count}/{$limit}" );
+        // Confidence scales with how far PAST the cap the address is, not with
+        // the bare fact that it crossed.
+        //
+        // Twenty-one checkout attempts in an hour from one address is a busy
+        // office, a campus or a carrier NAT -- hundreds of unrelated people
+        // behind one IPv4. Two hundred is a script. Until now both scored
+        // identically, and at the old weight of 80 either one landed inside
+        // the rejected band on its own, so on a store that had switched
+        // enforcement on the office got turned away with the same
+        // "we were unable to process your payment" the card tester got.
+        //
+        // The key stays the bare address on purpose. Narrowing it to IP+email
+        // or IP+user-agent would weaken the counter against the one attack it
+        // exists for -- varying exactly those dimensions is the card tester's
+        // whole method -- while still catching the NAT that happens to share
+        // one of them. So narrow the CLAIM, not the key. address_fake does the
+        // same thing for the same reason; see signals::CATALOG.
+        $confidence = min( 1.0, ( $count - $limit ) / max( 1, $limit ) );
 
-            return;
+        risk_context::add( 'rate_limited', "Checkout rate limit exceeded: {$count}/{$limit}", $confidence );
 
-        }
+        db::log_event( $ip, $source, 'rate_limited', "Checkout rate limit exceeded: {$count}/{$limit}" );
 
     }
 

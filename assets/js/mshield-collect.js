@@ -251,9 +251,66 @@
 
     };
 
+    /**
+     * Fetch this visitor's timing token and device marker.
+     *
+     * Both are also rendered into the page server-side, and those values stay
+     * as the fallback. This exists because server-rendered HTML can be cached,
+     * and a cached token is one visitor's token handed to everybody -- which
+     * fails silently and store-wide. See MightyShield\Protection\tokens.
+     *
+     * Resolves to null on any failure, which leaves the rendered values in
+     * place. A store with no cache in front of it is unaffected either way.
+     */
+    var tokenPromise = null;
+
+    window.mshieldTokens = function() {
+
+        if ( tokenPromise ) return tokenPromise;
+
+        var cfg = window.mshieldTokenCfg || {};
+
+        if ( ! cfg.url || typeof window.fetch !== 'function' ) {
+            tokenPromise = Promise.resolve( null );
+            return tokenPromise;
+        }
+
+        tokenPromise = window.fetch( cfg.url, {
+            credentials: 'same-origin',
+            cache: 'no-store'
+        } ).then( function ( r ) {
+            return r.ok ? r.json() : null;
+        } ).catch( function () {
+            return null;
+        } );
+
+        return tokenPromise;
+
+    };
+
+    /**
+     * Replace the server-rendered classic fields with freshly minted values.
+     */
+    function refreshClassicFields() {
+
+        window.mshieldTokens().then( function ( t ) {
+
+            if ( ! t ) return;
+
+            var ct = document.getElementById( 'mshield_ct_token' );
+            if ( ct && t.ct ) ct.value = t.ct;
+
+            var dv = document.getElementById( 'mshield_device_marker' );
+            if ( dv && t.dev ) dv.value = t.dev;
+
+        } );
+
+    }
+
     function start() {
         snapshot();
         plantDecoy();
+        refreshClassicFields();
     }
 
     if ( document.readyState === 'loading' ) {

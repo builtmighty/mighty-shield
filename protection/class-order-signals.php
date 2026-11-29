@@ -123,6 +123,11 @@ class order_signals {
      */
     public function assess_draft( $order, $request ) {
 
+        // A PUT is a shopper editing a draft order. assess() runs the identity
+        // graph, which is several queries per call; only the POST that places
+        // the order needs them. See store_api::is_placing().
+        if( ! store_api::is_placing( $request ) ) return;
+
         $this->assess( $order );
 
     }
@@ -464,6 +469,43 @@ class order_signals {
      *
      * @return  float   Typed, learned, or the fallback -- never 0.
      */
+    /**
+     * The threshold, where it came from, and what it was worked out from.
+     *
+     * high_value_threshold() answers "what number is in force". The Scoring
+     * tab also has to answer "why that number", because a merchant who leaves
+     * the field at 0 is handing the decision to a calculation they cannot see.
+     * An unexplained automatic threshold is worse than a typed one: it moves
+     * on its own and nothing on screen says when or by how much.
+     *
+     * @since   3.1.0
+     *
+     * @return  array   value, source (configured|learned|fallback), counted,
+     *                  needed, learned (the computed figure even when
+     *                  overridden), and updated (unix time, 0 if never).
+     */
+    public static function high_value_explained() {
+
+        $configured = (float) settings::get( 'mshield_ai_high_value_amount' );
+        $learned    = (float) get_option( 'mshield_high_value_learned', 0 );
+
+        if( $configured > 0 )  $source = 'configured';
+        elseif( $learned > 0 ) $source = 'learned';
+        else                   $source = 'fallback';
+
+        return [
+            'value'   => self::high_value_threshold(),
+            'source'  => $source,
+            'learned' => $learned,
+            'counted' => (int) get_option( 'mshield_high_value_counted', 0 ),
+            'needed'  => (int) db::HIGH_VALUE_MIN_ORDERS,
+            'window'  => 365,
+            'percent' => 95,
+            'updated' => (int) get_option( 'mshield_high_value_at', 0 ),
+        ];
+
+    }
+
     public static function high_value_threshold() {
 
         $configured = (float) settings::get( 'mshield_ai_high_value_amount' );

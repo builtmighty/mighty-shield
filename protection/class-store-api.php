@@ -92,7 +92,9 @@ class store_api {
                 // cap = CAPTCHA, hp = honeypot. Added in 1.9.0; the block checkout had no
                 // honeypot before, because there is no server-rendered form to
                 // put a decoy field into. The shared collector plants one.
-                return [ 'ct' => $string, 'dev' => $string, 'cap' => $string, 'hp' => $string ];
+                // devm = the server-issued marker that says 'dev' came from a
+                // browser that fetched it from us. See device_fingerprint::marker().
+                return [ 'ct' => $string, 'dev' => $string, 'devm' => $string, 'cap' => $string, 'hp' => $string ];
             },
             'schema_type'     => ARRAY_A,
         ] );
@@ -145,11 +147,15 @@ class store_api {
 
         // Header so it starts watching before the form is filled in.
         wp_enqueue_script( 'mshield-collect', MSHIELD_URI . 'assets/js/mshield-collect.js', [], \MightyShield\asset_version( 'assets/js/mshield-collect.js' ), [ 'in_footer' => false ] );
+        tokens::localize( 'mshield-collect' );
         wp_enqueue_script( 'mshield-blocks', MSHIELD_URI . 'assets/js/mshield-blocks.js', [ 'wp-data', 'mshield-collect' ], \MightyShield\asset_version( 'assets/js/mshield-blocks.js' ), [ 'in_footer' => true ] );
         wp_localize_script( 'mshield-blocks', 'mshieldBlocks', [
             'timing'      => settings::get( 'mshield_timing_enabled' ) === 'yes',
             'timingToken' => checkout_timing::generate_token(),
             'fingerprint' => settings::get( 'mshield_fingerprint_enabled' ) === 'yes',
+            // Fallback, same role timingToken plays: used only when the token
+            // route cannot be reached. See MightyShield\Protection\tokens.
+            'deviceMarker' => device_fingerprint::marker(),
             'recaptcha'   => ( $provider === 'recaptcha_v3' && $site_key !== '' ),
             'turnstile'   => ( $provider === 'turnstile' && $site_key !== '' ),
             'siteKey'     => $site_key,
@@ -271,11 +277,13 @@ class store_api {
         // shipping method, and counting those would walk a real customer into
         // their own velocity threshold. Classic guards the same way against
         // the order-review refresh.
-        if( ! is_object( $request ) || ! method_exists( $request, 'get_method' ) ) return;
-        if( strtoupper( (string) $request->get_method() ) !== 'POST' ) return;
+        if( ! self::is_placing( $request ) ) return;
 
         $ext = $this->extensions( $request );
         if( empty( $ext['dev'] ) ) return;
+
+        // An unmarked payload does not get to move a counter.
+        if( ! device_fingerprint::marker_valid( $ext['devm'] ?? '' ) ) return;
 
         $device = json_decode( (string) $ext['dev'], true );
         if( ! is_array( $device ) ) return;
@@ -317,29 +325,12 @@ class store_api {
         // campus is hundreds of unrelated people -- so it costs 60 trust, which
         // holds a first-time order on its own, and decides nothing by itself.
         //
-        // And, as on the classic checkout, a blocked address is not also
-        // counted against the rate limit: the two are the same evidence, and
-        // charging rate_limited (80) on top of ip_temp_blocked (60) here while
-        // classic charged only the 60 made the two checkouts disagree.
-        if( rate_limiter::is_temp_blocked( $ip ) ) {
-
-            risk_context::add( 'ip_temp_blocked', 'IP is under a temporary block' );
-            db::log_event( $ip, 'store_api', 'flagged', 'Temporarily blocked IP' );
-
-        } else {
-
-            // Rate limit checkout attempts per IP. The count is what matters
-            // here; the signal is worth 80 and the engine does the rest.
-            $limit  = (int) settings::get( 'mshield_rate_checkout_limit' );
-            $window = (int) settings::get( 'mshield_rate_checkout_window' );
-            $count  = db::increment_rate_limit( md5( ip_utils::rate_key( $ip ) . '|checkout' ), 'checkout', $window );
-
-            if( $count > $limit ) {
-                risk_context::add( 'rate_limited', "Checkout rate limit exceeded: {$count}/{$limit}" );
-                db::log_event( $ip, 'store_api', 'rate_limited', "Checkout rate limit exceeded: {$count}/{$limit}" );
-            }
-
-        }
+        // The temp-block branch and the rate-limit count both live in
+        // rate_limiter::assess_checkout_rate(). They used to be written out
+        // again here, and the copies had drifted: this one charged
+        // rate_limited on top of ip_temp_blocked while classic charged only
+        // the block.
+        rate_limiter::assess_checkout_rate( $ip, 'store_api' );
 
         // Disposable email domain.
         if( ! empty( $email ) && email_domain_blocker::is_disposable_email( $email ) ) {
@@ -479,6 +470,15 @@ class store_api {
                 risk_context::add( 'device_missing', empty( $ext['dev'] )
                     ? 'Device fingerprint missing (JS did not execute)'
                     : 'Device fingerprint data malformed' );
+            }
+
+            // And an unmarked payload counts as an absent one, exactly as it
+            // does on the classic checkout. Every field in 'dev' is a value
+            // the client typed; the marker is the only thing saying a browser
+            // was involved at all. See device_fingerprint::marker().
+            if( is_array( $device ) && ! device_fingerprint::marker_valid( $ext['devm'] ?? '' ) ) {
+                risk_context::add( 'device_missing', 'Device fingerprint arrived without a valid marker' );
+                $device = null;
             }
 
             if( is_array( $device ) ) {

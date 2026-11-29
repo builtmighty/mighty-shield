@@ -2,9 +2,9 @@
 Contributors: tylerjohnsondesign
 Donate link: https://builtmighty.com
 Tags: woocommerce, security, firewall, fraud, card-testing
-Requires at least: 6.5
+Requires at least: 6.6
 Tested up to: 7.1
-Stable tag: 3.0.1
+Stable tag: 3.1.0
 Requires PHP: 8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html

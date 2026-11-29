@@ -114,6 +114,12 @@ class email_intel {
      */
     public function evaluate_store_api( $order, $request ) {
 
+        // A PUT is a shopper editing a draft order, and this check leaves the
+        // server: up to three DNS lookups through the host's resolver, with no
+        // timeout PHP can set. One per edit is a cost nobody asked for.
+        // See store_api::is_placing().
+        if( ! store_api::is_placing( $request ) ) return;
+
         self::assess( $order->get_billing_email() );
 
     }

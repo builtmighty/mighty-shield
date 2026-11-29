@@ -160,12 +160,25 @@
         var dispatch = checkoutDispatch();
         if( ! dispatch ) return;
 
-        getRecaptchaToken().then( function( capToken ) {
+        // The minted tokens and the captcha token are fetched together so the
+        // payload is assembled once. mshieldTokens() resolves to null on any
+        // failure, which falls back to whatever the page was rendered with --
+        // see MightyShield\Protection\tokens for why the rendered values
+        // cannot be trusted behind a full-page cache.
+        var minting = ( typeof window.mshieldTokens === 'function' )
+            ? window.mshieldTokens()
+            : Promise.resolve( null );
+
+        Promise.all( [ getRecaptchaToken(), minting ] ).then( function( results ) {
+
+            var capToken = results[ 0 ];
+            var minted   = results[ 1 ];
 
             var data = {};
 
-            if( cfg.timing && cfg.timingToken ) {
-                data.ct = String( cfg.timingToken );
+            if( cfg.timing ) {
+                var ct = ( minted && minted.ct ) ? minted.ct : cfg.timingToken;
+                if( ct ) data.ct = String( ct );
             }
 
             // Collected once and reused: two calls would re-read the DOM and
@@ -177,6 +190,12 @@
                 try {
                     data.dev = JSON.stringify( fp );
                 } catch( e ) {}
+
+                // Without this the payload above counts for nothing: every
+                // field in it is a value the client typed, and the marker is
+                // the only thing saying a browser fetched it from us.
+                var dv = ( minted && minted.dev ) ? minted.dev : cfg.deviceMarker;
+                if( dv ) data.devm = String( dv );
             }
 
             // Honeypot. The classic checkout renders a decoy server-side; here
