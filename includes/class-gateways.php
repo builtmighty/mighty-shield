@@ -59,31 +59,45 @@ class gateways {
     const SUPPORTED = [
 
         'stripe' => [
-            'label' => 'Stripe',
-            'ids'   => [ 'stripe', 'stripe_cc' ],
+            'label'   => 'Stripe',
+            'ids'     => [ 'stripe', 'stripe_cc' ],
+            'plugins' => [
+                'WooCommerce Stripe Gateway'      => 'stripe',
+                'Payment Plugins for Stripe'      => 'stripe_cc',
+            ],
         ],
 
         'woopayments' => [
-            'label' => 'WooPayments',
-            'ids'   => [ 'woocommerce_payments' ],
+            'label'   => 'WooPayments',
+            'ids'     => [ 'woocommerce_payments' ],
+            'plugins' => [ 'WooPayments' => 'woocommerce_payments' ],
         ],
 
         'square' => [
-            'label' => 'Square',
-            'ids'   => [ 'square_credit_card' ],
+            'label'   => 'Square',
+            'ids'     => [ 'square_credit_card' ],
+            'plugins' => [ 'WooCommerce Square' => 'square_credit_card' ],
         ],
 
+        // The one that matters is the gateway ID, not the brand on the box.
+        // Several different Authorize.Net plugins exist for WooCommerce and
+        // they register different gateway IDs; only the one below carries the
+        // card results MightyShield reads. A store on any of the others gets
+        // every pre-payment check and none of the card ones, which looks like
+        // a bug and is not one -- hence naming the plugin on the Payment tab.
         'authorize_net' => [
-            'label' => 'Authorize.Net',
-            'ids'   => [ 'authorize_net_cim_credit_card' ],
+            'label'   => 'Authorize.Net',
+            'ids'     => [ 'authorize_net_cim_credit_card' ],
+            'plugins' => [ 'Authorize.Net Gateway (CIM)' => 'authorize_net_cim_credit_card' ],
         ],
 
         // Braintree is PayPal's enterprise product and is branded as such. The
         // KEY stays 'braintree': it is what the gateway IDs and the stored
         // capability report are keyed on, and renaming it would orphan both.
         'braintree' => [
-            'label' => 'PayPal Enterprise',
-            'ids'   => [ 'braintree_credit_card', 'braintree_paypal' ],
+            'label'   => 'PayPal Enterprise',
+            'ids'     => [ 'braintree_credit_card', 'braintree_paypal' ],
+            'plugins' => [ 'PayPal Powered by Braintree' => 'braintree_credit_card' ],
         ],
 
         // Partial on purpose. PayPal fixes the capture decision when it creates
@@ -93,8 +107,9 @@ class gateways {
         // its orders when the merchant has set PayPal's own intent to Authorize.
         // The caveat the Payment tab shows for it lives in note().
         'paypal' => [
-            'label' => 'PayPal',
-            'ids'   => [ 'ppcp-gateway' ],
+            'label'   => 'PayPal',
+            'ids'     => [ 'ppcp-gateway' ],
+            'plugins' => [ 'WooCommerce PayPal Payments' => 'ppcp-gateway' ],
         ],
     ];
 
@@ -127,6 +142,141 @@ class gateways {
      *
      * @return  array   brand => [ label, 3ds, auth_only, card_signals, declines, active, note ]
      */
+    /**
+     * Words that identify a processor in a plugin's own header.
+     *
+     * Order matters: a plugin is attributed to the FIRST brand it matches, so
+     * Braintree sits above PayPal. "WooCommerce PayPal Powered by Braintree"
+     * mentions both and belongs under Braintree.
+     *
+     * @since   3.1.0
+     */
+    const BRAND_WORDS = [
+        'braintree'     => [ 'braintree' ],
+        'woopayments'   => [ 'woopayments', 'woocommerce payments' ],
+        'authorize_net' => [ 'authorize.net', 'authorize net', 'authorizenet', 'authorize-net' ],
+        'stripe'        => [ 'stripe' ],
+        'square'        => [ 'square' ],
+        'paypal'        => [ 'paypal' ],
+    ];
+
+    /**
+     * Active plugins, grouped by the processor their name mentions.
+     *
+     * Several plugins exist for most of these processors and they register
+     * different gateway IDs. MightyShield reads card results from one ID per
+     * processor, so a store can have Authorize.Net installed, taking payments
+     * perfectly well, and get no card checks at all -- because the plugin it
+     * uses is not the one the adapter matches. From the merchant's side that
+     * looks like a fault here.
+     *
+     * unsupported_active() answers the same question from the live checkout,
+     * which is the stronger signal but only speaks once a gateway is
+     * configured and available. This one speaks as soon as a plugin is
+     * switched on, which is when the merchant is actually choosing.
+     *
+     * It reports what is installed and does not guess which is "wrong": that
+     * is for the merchant to read against the supported gateway ID on the
+     * tile. Naming a plugin as incorrect on a header match would be a guess
+     * about somebody's payment setup.
+     *
+     * @since   3.1.0
+     *
+     * @return  array   brand => [ plugin name, ... ]
+     */
+    public static function plugins_by_brand() {
+
+        if( ! function_exists( 'get_plugins' ) ) {
+            $file = ABSPATH . 'wp-admin/includes/plugin.php';
+            if( ! is_readable( $file ) ) return [];
+            require_once $file;
+        }
+
+        $active = (array) get_option( 'active_plugins', [] );
+
+        if( is_multisite() ) {
+            $active = array_merge( $active, array_keys( (array) get_site_option( 'active_sitewide_plugins', [] ) ) );
+        }
+
+        $all = get_plugins();
+        $out = [];
+
+        foreach( $active as $file ) {
+
+            if( ! isset( $all[ $file ] ) ) continue;
+
+            $name = isset( $all[ $file ]['Name'] ) ? (string) $all[ $file ]['Name'] : '';
+            if( $name === '' ) continue;
+
+            // Never report ourselves or WooCommerce core.
+            $lower_file = strtolower( $file );
+            if( strpos( $lower_file, 'mighty-shield/' ) === 0 ) continue;
+            if( strpos( $lower_file, 'woocommerce/' ) === 0 ) continue;
+
+            $haystack = strtolower( $name );
+
+            foreach( self::BRAND_WORDS as $brand => $words ) {
+
+                $hit = false;
+                foreach( $words as $w ) {
+                    if( strpos( $haystack, $w ) !== false ) { $hit = true; break; }
+                }
+
+                if( ! $hit ) continue;
+
+                $out[ $brand ][ $name ] = $name;
+                break;
+
+            }
+
+        }
+
+        foreach( $out as $brand => $names ) {
+            $list = array_values( $names );
+            sort( $list );
+            $out[ $brand ] = $list;
+        }
+
+        return $out;
+
+    }
+
+    /**
+     * Payment methods live at checkout that MightyShield has no adapter for.
+     *
+     * The Payment tab can say what IS supported from the table above. It could
+     * not say what is NOT, and that is the question a merchant actually has:
+     * "I have Authorize.Net, so why am I getting no card checks?" The usual
+     * answer is that their Authorize.Net plugin is one of the several that
+     * register a different gateway ID.
+     *
+     * Read from the live checkout rather than from a list of plugin slugs. A
+     * slug list would be a second thing to maintain and would go stale the
+     * first time a plugin was renamed; the gateway ID is what every adapter
+     * actually matches on, so it is also what is worth showing.
+     *
+     * @since   3.1.0
+     *
+     * @return  array   id => title, for enabled gateways with no adapter.
+     */
+    public static function unsupported_active() {
+
+        $known = [];
+        foreach( self::SUPPORTED as $meta ) {
+            foreach( $meta['ids'] as $id ) $known[ $id ] = true;
+        }
+
+        $out = [];
+
+        foreach( self::capability_report() as $id => $row ) {
+            if( isset( $known[ $id ] ) ) continue;
+            $out[ $id ] = isset( $row['title'] ) ? $row['title'] : $id;
+        }
+
+        return $out;
+
+    }
+
     public static function supported_report() {
 
         $active = self::capability_report();
@@ -137,6 +287,12 @@ class gateways {
             $row = [
                 'label'        => $meta['label'],
                 'note'         => self::note( $brand ),
+                // Which plugin provides each supported gateway ID. The Payment
+                // tab names them because "Authorize.Net" on its own is not
+                // enough to tell a merchant whether their Authorize.Net is the
+                // one this works with.
+                'plugins'      => isset( $meta['plugins'] ) ? $meta['plugins'] : [],
+                'ids'          => $meta['ids'],
                 '3ds'          => false,
                 'auth_only'    => false,
                 'card_signals' => false,
@@ -347,6 +503,37 @@ class gateways {
      *
      * @return  array   id => title
      */
+    /**
+     * Every gateway ID WooCommerce has loaded, enabled or not.
+     *
+     * available() answers "can a customer pay with this right now", which is
+     * the right test for the capability table. It is the wrong test for "is
+     * this plugin here": a gateway that is installed but not yet configured is
+     * absent from it, so a merchant setting Authorize.Net up would be told the
+     * supported plugin was missing while they were looking at its settings
+     * screen.
+     *
+     * Registered is the honest test for presence, because a plugin registers
+     * its gateway on load whether or not the merchant has finished with it.
+     *
+     * @since   3.1.0
+     *
+     * @return  array   id => true
+     */
+    public static function registered_ids() {
+
+        if( ! function_exists( 'WC' ) || ! WC()->payment_gateways() ) return [];
+
+        $out = [];
+
+        foreach( WC()->payment_gateways()->payment_gateways() as $id => $gateway ) {
+            $out[ $id ] = true;
+        }
+
+        return $out;
+
+    }
+
     private static function available() {
 
         if( ! function_exists( 'WC' ) || ! WC()->payment_gateways() ) return [];

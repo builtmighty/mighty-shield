@@ -75,9 +75,9 @@ class smarty_address_verifier {
         // The addresses the merchant asked alerts to go to, and only if they
         // asked for alerts at all. This went to the site administrator address
         // unconditionally, which is not what the setup wizard promised.
-        if( ! settings::alerts_enabled() ) return;
+        if( ! settings::alerts_enabled( 'address_degraded' ) ) return;
 
-        $admin_email = settings::notification_recipients();
+        $admin_email = settings::notification_recipients( 'address_degraded' );
         $subject     = __( '[MightyShield] Address verification is degraded', 'mighty-shield' );
         $message     = sprintf(
             /* translators: %s: the error Smarty returned. */

@@ -325,7 +325,7 @@ class failed_payment_tracker {
 
             db::log_event( $ip, 'system', 'blocked', sprintf( 'Store-wide decline rate: %d failed payments in %d minutes', $store, (int) ( self::ATTACK_WINDOW / 60 ) ) );
 
-            if( ! settings::alerts_enabled() ) return $count;
+            if( ! settings::alerts_enabled( 'attack' ) ) return $count;
 
             // Guarded for the same reason ai_client::degrade() is: this runs
             // on the shopper's own request, and a broken mail transport
@@ -334,7 +334,7 @@ class failed_payment_tracker {
             try {
 
                 wp_mail(
-                    settings::notification_recipients(),
+                    settings::notification_recipients( 'attack' ),
                     __( 'MightyShield: your store may be under a card-testing attack', 'mighty-shield' ),
                     sprintf(
                         /* translators: 1: number of declines, 2: minutes. */

@@ -1508,6 +1508,13 @@ class db {
 
 // phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 
+        // What the figure was drawn from, kept whether or not one was
+        // produced. The Scoring tab explains itself with these: without the
+        // count it can only say "not enough orders yet" and not how many are
+        // still wanted.
+        update_option( 'mshield_high_value_counted', $total, false );
+        update_option( 'mshield_high_value_at', time(), false );
+
         if( $total < self::HIGH_VALUE_MIN_ORDERS ) {
 
             // Not enough to say anything. Clear rather than leave a stale

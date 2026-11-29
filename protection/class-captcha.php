@@ -1424,10 +1424,10 @@ class captcha {
         set_transient( 'mshield_captcha_alerted', 1, DAY_IN_SECONDS );
 
         // To the merchant's chosen addresses, and only when they asked to be
-        // told; see settings::alerts_enabled().
-        if( ! settings::alerts_enabled() ) return;
+        // told; see settings::alerts_enabled( 'challenge_degraded' ).
+        if( ! settings::alerts_enabled( 'challenge_degraded' ) ) return;
 
-        $admin_email = settings::notification_recipients();
+        $admin_email = settings::notification_recipients( 'challenge_degraded' );
         $subject     = __( '[MightyShield] Bot challenge is misconfigured', 'mighty-shield' );
         $message     = sprintf(
             /* translators: 1: the challenge provider (turnstile or recaptcha_v3), 2: the error code it returned. */
@@ -1480,6 +1480,111 @@ class captcha {
     }
 
     /**
+     * Plugins that certainly run a challenge of their own.
+     *
+     * Detected by a symbol the plugin defines, not by its folder name, so a
+     * renamed or forked copy is still caught. The bar for adding one is high
+     * and deliberately so: a name that does not match costs a missed warning,
+     * while a name that matches something else accuses a merchant of a
+     * conflict they do not have, and they would be right to switch this plugin
+     * off over that. Only symbols confirmed to belong to the plugin named.
+     *
+     * Anything less certain belongs in looks_like_captcha(), which asks the
+     * merchant to check rather than telling them they have a problem.
+     *
+     * @since   3.1.0
+     *
+     * @return  string[]
+     */
+    public static function known_conflicts() {
+
+        $others = [];
+
+        // Both verified present on a live install; the plugin defines no
+        // constant to test, so these are the stable handles it does expose.
+        if( function_exists( 'cfturnstile_field_show' ) || function_exists( 'cfturnstile_check' ) ) {
+            $others[] = 'Simple Cloudflare Turnstile';
+        }
+
+        if( class_exists( 'Advanced_NoCaptcha_ReCaptcha' ) ) {
+            $others[] = 'Advanced noCaptcha & invisible Captcha';
+        }
+
+        if( class_exists( 'WPCF7_RECAPTCHA' ) ) {
+            $others[] = 'Contact Form 7 (reCAPTCHA integration)';
+        }
+
+        if( function_exists( 'gglcptch_add_sitekey_scripts' ) || function_exists( 'gglcptch_display' ) ) {
+            $others[] = 'Google Captcha (reCAPTCHA) by BestWebSoft';
+        }
+
+        return apply_filters( 'mshield_conflicting_captcha_plugins', $others );
+
+    }
+
+    /**
+     * Active plugins whose NAME suggests they might challenge too.
+     *
+     * Separate from known_conflicts() because it is a weaker claim and must
+     * read as one. This matches on the plugin header rather than on behaviour,
+     * so it finds the long tail that no symbol list will ever cover -- and it
+     * will also flag a plugin that merely integrates with a captcha somewhere
+     * the merchant does not care about. The Shielding tab presents these as
+     * something to check, never as a fault.
+     *
+     * @since   3.1.0
+     *
+     * @return  string[]   Plugin names, minus anything known_conflicts() named.
+     */
+    public static function looks_like_captcha() {
+
+        if( ! function_exists( 'get_plugins' ) ) {
+            $file = ABSPATH . 'wp-admin/includes/plugin.php';
+            if( ! is_readable( $file ) ) return [];
+            require_once $file;
+        }
+
+        $active = (array) get_option( 'active_plugins', [] );
+
+        if( is_multisite() ) {
+            $active = array_merge( $active, array_keys( (array) get_site_option( 'active_sitewide_plugins', [] ) ) );
+        }
+
+        $all     = get_plugins();
+        $certain = array_map( 'strtolower', self::known_conflicts() );
+        $out     = [];
+
+        foreach( $active as $file ) {
+
+            if( ! isset( $all[ $file ] ) ) continue;
+
+            $name = isset( $all[ $file ]['Name'] ) ? (string) $all[ $file ]['Name'] : '';
+            if( $name === '' ) continue;
+
+            $haystack = strtolower( $name . ' ' . ( $all[ $file ]['Description'] ?? '' ) );
+
+            $hit = false;
+            foreach( [ 'recaptcha', 'turnstile', 'captcha', 'hcaptcha', 'friendly captcha' ] as $needle ) {
+                if( strpos( $haystack, $needle ) !== false ) { $hit = true; break; }
+            }
+
+            if( ! $hit ) continue;
+
+            // Never list ourselves, and never repeat a certain one.
+            if( strpos( strtolower( $file ), 'mighty-shield' ) === 0 ) continue;
+            if( \in_array( strtolower( $name ), $certain, true ) ) continue;
+
+            $out[ $name ] = $name;
+
+        }
+
+        sort( $out );
+
+        return $out;
+
+    }
+
+    /**
      * Warn when a second captcha plugin is running the same surfaces.
      *
      * Two Turnstile implementations on one wp-login form race each other: both
@@ -1504,24 +1609,10 @@ class captcha {
 
         if( $this->provider !== 'turnstile' && $this->provider !== 'recaptcha_v3' ) return;
 
-        $others = [];
-
-        // Both verified present on a live install; the plugin defines no
-        // constant to test, so these are the stable handles it does expose.
-        if( function_exists( 'cfturnstile_field_show' ) || function_exists( 'cfturnstile_check' ) ) {
-            $others[] = 'Simple Cloudflare Turnstile';
-        }
-
-        if( class_exists( 'Advanced_NoCaptcha_ReCaptcha' ) ) {
-            $others[] = 'Advanced noCaptcha & invisible Captcha';
-        }
-
-        // Deliberately short. A name that does not match costs a missed
-        // warning; a name that matches something else accuses a merchant of a
-        // conflict they do not have, and they would be right to switch this
-        // plugin off over it. Only symbols confirmed to belong to the plugin
-        // named go in here.
-        $others = apply_filters( 'mshield_conflicting_captcha_plugins', $others );
+        // One list, read from known_conflicts(). It used to be written out
+        // again here, which is how the Shielding tab and this notice would
+        // have come to disagree about what counts as a conflict.
+        $others = self::known_conflicts();
 
         if( empty( $others ) ) return;
 

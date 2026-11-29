@@ -155,7 +155,16 @@ foreach( actions::keys() as $mshield_act ) {
                         <?php else : ?>
                             <span class="mshield-hint" role="img"
                                   aria-label="<?php esc_attr_e( 'Reachable only from a signal, never from a rating', 'mighty-shield' ); ?>"
-                                  title="<?php esc_attr_e( 'Reachable only from a signal, never from a rating', 'mighty-shield' ); ?>">🚫</span>
+                                  title="<?php esc_attr_e( 'Reachable only from a signal, never from a rating', 'mighty-shield' ); ?>">
+                                <?php /* Drawn, not typed. This was the only emoji in a UI whose
+                                         every other glyph is an inline SVG, and it rendered in
+                                         whatever the OS felt like -- full colour on one machine,
+                                         flat on another, and never the row's own ink. */ ?>
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                     stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                                    <circle cx="12" cy="12" r="9"></circle><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"></line>
+                                </svg>
+                            </span>
                         <?php endif; ?>
 
                         <?php /* There used to be a hidden mshield_level_*_ai field here,
@@ -437,7 +446,7 @@ foreach( actions::keys() as $mshield_act ) {
                     <?php \MightyShield\Admin\admin_page::radios( 'mshield_firewall_mode', [
                         'whitelist' => __( 'Classic checkout: block all non-allowlisted IPs', 'mighty-shield' ),
                         'blocklist' => __( 'Block/One-page checkout: allow shoppers, block only blocklisted IPs', 'mighty-shield' ),
-                    ], settings::get( 'mshield_firewall_mode' ) ); ?>
+                    ], settings::get( 'mshield_firewall_mode' ), [], __( 'Store API firewall mode', 'mighty-shield' ) ); ?>
                     <p class="description"><?php esc_html_e( 'On a block checkout the firewall steps aside for the cart and checkout in either mode.', 'mighty-shield' ); ?></p>
                 </td>
             </tr>
@@ -458,9 +467,12 @@ foreach( actions::keys() as $mshield_act ) {
     <?php
     $cap_provider = settings::get( 'mshield_captcha_provider' );
     $cap_hide     = function( $key ) use ( $cap_provider ) {
-        // Hidden server-side as well as by the JS below, so switching provider
-        // does not flash the wrong keys on load.
-        return $cap_provider === $key ? '' : ' style="display:none;"';
+        // Still hidden server-side, so switching provider does not flash the
+        // wrong keys on load -- and now also carrying the attribute
+        // initReveal() watches, which replaced this view's own copy of a
+        // show/hide script. See assets/js/mshield-admin.js.
+        return ' data-ms-show-when="mshield_captcha_provider:' . esc_attr( $key ) . '"'
+            . ( $cap_provider === $key ? '' : ' hidden' );
     };
     ?>
 
@@ -523,7 +535,7 @@ foreach( actions::keys() as $mshield_act ) {
                         'off'          => __( 'Off', 'mighty-shield' ),
                         'turnstile'    => __( 'Cloudflare Turnstile', 'mighty-shield' ),
                         'recaptcha_v3' => __( 'Google reCAPTCHA v3', 'mighty-shield' ),
-                    ], $cap_provider ); ?>
+                    ], $cap_provider, [], __( 'Bot challenge provider', 'mighty-shield' ) ); ?>
                 </td>
             </tr>
 
@@ -533,20 +545,20 @@ foreach( actions::keys() as $mshield_act ) {
                      the DOM, would overwrite whatever was typed in the visible
                      one. The AI tab can get away with per-provider rows because
                      each provider there has its own option. */ ?>
-            <tr class="mshield-cap-keys"<?php echo $cap_provider === 'off' ? ' style="display:none;"' : ''; ?>>
+            <tr class="mshield-cap-keys" data-ms-show-when="mshield_captcha_provider:!off"<?php echo $cap_provider === 'off' ? ' hidden' : ''; ?>>
                 <th scope="row"><?php esc_html_e( 'Site key', 'mighty-shield' ); ?></th>
                 <td>
                     <input type="text" name="mshield_captcha_site_key" class="regular-text"
                            value="<?php echo esc_attr( settings::get( 'mshield_captcha_site_key' ) ); ?>" />
-                    <p class="description mshield-cap-p-turnstile"<?php echo $cap_hide( 'turnstile' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- returns '' or a literal style attribute; see the closure above ?>>
+                    <p class="description mshield-cap-p-turnstile"<?php echo $cap_hide( 'turnstile' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the closure above ?>>
                         <?php esc_html_e( 'From the Cloudflare dashboard, under Turnstile.', 'mighty-shield' ); ?>
                     </p>
-                    <p class="description mshield-cap-p-recaptcha_v3"<?php echo $cap_hide( 'recaptcha_v3' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- returns '' or a literal style attribute; see the closure above ?>>
+                    <p class="description mshield-cap-p-recaptcha_v3"<?php echo $cap_hide( 'recaptcha_v3' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the closure above ?>>
                         <?php esc_html_e( 'From the Google reCAPTCHA admin console. Must be a v3 key.', 'mighty-shield' ); ?>
                     </p>
                 </td>
             </tr>
-            <tr class="mshield-cap-keys"<?php echo $cap_provider === 'off' ? ' style="display:none;"' : ''; ?>>
+            <tr class="mshield-cap-keys" data-ms-show-when="mshield_captcha_provider:!off"<?php echo $cap_provider === 'off' ? ' hidden' : ''; ?>>
                 <th scope="row"><?php esc_html_e( 'Secret key', 'mighty-shield' ); ?></th>
                 <td>
                     <input type="password" name="mshield_captcha_secret_key" class="regular-text" value="" autocomplete="off"
@@ -554,7 +566,7 @@ foreach( actions::keys() as $mshield_act ) {
                 </td>
             </tr>
 
-            <tr class="mshield-cap-keys"<?php echo $cap_provider === 'off' ? ' style="display:none;"' : ''; ?>>
+            <tr class="mshield-cap-keys" data-ms-show-when="mshield_captcha_provider:!off"<?php echo $cap_provider === 'off' ? ' hidden' : ''; ?>>
                 <th scope="row"><?php esc_html_e( 'Test Challenge', 'mighty-shield' ); ?></th>
                 <td>
                     <?php \MightyShield\Admin\admin_page::test_button(
@@ -562,6 +574,61 @@ foreach( actions::keys() as $mshield_act ) {
                         __( 'Asks your provider whether it accepts the saved secret key. Save first.', 'mighty-shield' ),
                         __( 'Test Challenge', 'mighty-shield' )
                     ); ?>
+                </td>
+            </tr>
+
+            <tr>
+                <th scope="row"><?php esc_html_e( 'Other challenges', 'mighty-shield' ); ?></th>
+                <td>
+    <?php
+    /* Two lists, deliberately kept apart.
+       known_conflicts() is a statement of fact: that plugin defines a symbol
+       only it defines, and it is challenging the same forms. looks_like_captcha()
+       is a prompt to look: it matched a plugin header, which finds the long tail
+       no symbol list will cover but will also flag something that merely
+       integrates with a captcha elsewhere. Presenting the second as a fault
+       would be accusing merchants of problems they do not have. */
+    $mshield_cap_certain = \MightyShield\Protection\captcha::known_conflicts();
+    $mshield_cap_maybe   = \MightyShield\Protection\captcha::looks_like_captcha();
+    ?>
+
+    <?php if( ! empty( $mshield_cap_certain ) ) : ?>
+        <div class="mshield-banner is-danger">
+            <div>
+                <strong><?php esc_html_e( 'Another bot challenge is running', 'mighty-shield' ); ?></strong>
+                <p>
+                    <?php
+                    printf(
+                        /* translators: %s: comma-separated plugin names. */
+                        esc_html__( '%s also challenges visitors. Two challenges on one form compete for the same token: each issues its own widget, the provider answers one of them, and the loser sees an empty field on a form it believes it rendered. That is indistinguishable from a shopper running an ad blocker, so one of the two will intermittently let through what the other refuses. Run one or the other.', 'mighty-shield' ),
+                        esc_html( implode( ', ', $mshield_cap_certain ) )
+                    );
+                    ?>
+                </p>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <?php if( ! empty( $mshield_cap_maybe ) ) : ?>
+        <div class="mshield-banner is-warning">
+            <div>
+                <strong><?php esc_html_e( 'Worth checking for a second challenge', 'mighty-shield' ); ?></strong>
+                <p>
+                    <?php
+                    printf(
+                        /* translators: %s: comma-separated plugin names. */
+                        esc_html__( 'These active plugins mention a captcha: %s. That does not mean they clash. It matters only where one of them challenges a form MightyShield also covers, which is the login, registration, password reset, comment and checkout forms below. If one of them does, turn that surface off in one place or the other.', 'mighty-shield' ),
+                        esc_html( implode( ', ', $mshield_cap_maybe ) )
+                    );
+                    ?>
+                </p>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <p class="description">
+        <?php esc_html_e( 'A plugin list will not find every challenge. reCAPTCHA and Turnstile are often added by hand, in a theme or a child theme, by a page builder, or at the CDN. Before switching a surface on below, view that page while signed out and look for a challenge widget or a Cloudflare badge in the corner. If one is already there, leave that surface off here: a second challenge on the same form makes both less reliable, not more.', 'mighty-shield' ); ?>
+    </p>
                 </td>
             </tr>
 
@@ -656,28 +723,6 @@ foreach( actions::keys() as $mshield_act ) {
             </tr>
         </table>
 
-        <script>
-    ( function () {
-        var providers = [ 'turnstile', 'recaptcha_v3' ];
-        function show( el, on ) { el.style.display = on ? '' : 'none'; }
-        function sync() {
-            var checked = document.querySelector( 'input[name="mshield_captcha_provider"]:checked' );
-            var value   = checked ? checked.value : 'off';
-            providers.forEach( function ( key ) {
-                document.querySelectorAll( '.mshield-cap-p-' + key ).forEach( function ( row ) {
-                    show( row, key === value );
-                } );
-            } );
-            document.querySelectorAll( '.mshield-cap-keys' ).forEach( function ( row ) {
-                show( row, value !== 'off' );
-            } );
-        }
-        document.querySelectorAll( 'input[name="mshield_captcha_provider"]' ).forEach( function ( i ) {
-            i.addEventListener( 'change', sync );
-        } );
-        sync();
-    } )();
-    </script>
 
     </div>
 
