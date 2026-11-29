@@ -60,17 +60,17 @@ $wp_role_names = wp_roles()->get_names();
                     <p class="description"><?php esc_html_e( 'The last five are matched against a stored order when you review or re-rate it. They do not exempt anyone at checkout, because a shopper types all five into the form — an allowlisted postcode would let anyone who typed it skip every hold. To exempt a customer at checkout, allowlist their account or their address.', 'mighty-shield' ); ?></p>
                 </td>
             </tr>
-            <tr class="mshield-wl-value-row">
-                <th scope="row"><?php esc_html_e( 'Value', 'mighty-shield' ); ?></th>
+            <tr class="mshield-wl-value-row" data-ms-show-when="mshield_new_type:!role">
+                <th scope="row"><label for="mshield_new_value"><?php esc_html_e( 'Value', 'mighty-shield' ); ?></label></th>
                 <td>
-                    <input type="text" name="mshield_new_value" value="" class="regular-text" placeholder="<?php esc_attr_e( 'IP/CIDR, username or email, or email address', 'mighty-shield' ); ?>" />
+                    <input type="text" name="mshield_new_value" id="mshield_new_value" value="" class="regular-text" placeholder="<?php esc_attr_e( 'IP/CIDR, username or email, or email address', 'mighty-shield' ); ?>" />
                     <p class="description">
                         <?php esc_html_e( 'IP: e.g. 192.168.1.1 or 10.0.0.0/8. User: a username, email, or user ID. Email: a full email address.', 'mighty-shield' ); ?>
                         <br><?php esc_html_e( 'Your current IP: ', 'mighty-shield' ); ?><code><?php echo esc_html( $current_ip ); ?></code>
                     </p>
                 </td>
             </tr>
-            <tr class="mshield-wl-role-row" style="display:none;">
+            <tr class="mshield-wl-role-row" data-ms-show-when="mshield_new_type:role" hidden>
                 <th scope="row"><?php esc_html_e( 'Role', 'mighty-shield' ); ?></th>
                 <td>
                     <select name="mshield_new_role">
@@ -99,9 +99,9 @@ $wp_role_names = wp_roles()->get_names();
                 </td>
             </tr>
             <tr>
-                <th scope="row"><?php esc_html_e( 'Label', 'mighty-shield' ); ?></th>
+                <th scope="row"><label for="mshield_new_ip_label"><?php esc_html_e( 'Label', 'mighty-shield' ); ?></label></th>
                 <td>
-                    <input type="text" name="mshield_new_ip_label" value="" class="regular-text" placeholder="<?php esc_attr_e( 'e.g., Office IP, VIP customer', 'mighty-shield' ); ?>" />
+                    <input type="text" name="mshield_new_ip_label" id="mshield_new_ip_label" value="" class="regular-text" placeholder="<?php esc_attr_e( 'e.g., Office IP, VIP customer', 'mighty-shield' ); ?>" />
                 </td>
             </tr>
         </table>
@@ -146,7 +146,10 @@ $wp_role_names = wp_roles()->get_names();
                     <td><?php echo esc_html( $scope_labels[ $entry['scope'] ?? 'all' ] ?? $scope_labels['all'] ); ?></td>
                     <td>
                         <?php if( ! empty( $entry['system'] ) ) : ?>
-                            <span style="color: #2271b1;"><?php esc_html_e( 'System', 'mighty-shield' ); ?></span>
+                            <?php /* A pill, like every other status here. It was a raw
+                                     #2271b1 -- WordPress's blue, not this palette's -- so it
+                                     ignored the theme and sat one hue off the brand. */ ?>
+                            <span class="mshield-pill is-muted"><?php esc_html_e( 'System', 'mighty-shield' ); ?></span>
                         <?php else : ?>
                             <?php esc_html_e( 'Manual', 'mighty-shield' ); ?>
                         <?php endif; ?>
@@ -172,18 +175,3 @@ $wp_role_names = wp_roles()->get_names();
     <?php endif; ?>
 </div>
 
-<script>
-( function() {
-    var type = document.getElementById( 'mshield_new_type' );
-    if ( ! type ) return;
-    var valueRow = document.querySelector( '.mshield-wl-value-row' );
-    var roleRow  = document.querySelector( '.mshield-wl-role-row' );
-    function sync() {
-        var isRole = type.value === 'role';
-        if ( valueRow ) valueRow.style.display = isRole ? 'none' : '';
-        if ( roleRow )  roleRow.style.display  = isRole ? '' : 'none';
-    }
-    type.addEventListener( 'change', sync );
-    sync();
-} )();
-</script>

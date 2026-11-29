@@ -34,7 +34,7 @@ setup_wizard::form_open( 'protection' );
     <?php esc_html_e( 'Everything so far decides how orders are rated. This decides whether anything is done about the rating.', 'mighty-shield' ); ?>
 </p>
 
-<?php admin_page::radios( 'mshield_state', $mshield_choices, $mshield_now['key'] ); ?>
+<?php admin_page::radios( 'mshield_state', $mshield_choices, $mshield_now['key'], [], __( 'Protection state', 'mighty-shield' ) ); ?>
 
 <div class="mshield-setup-blurbs">
 

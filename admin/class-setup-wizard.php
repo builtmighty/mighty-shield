@@ -497,7 +497,7 @@ class setup_wizard {
         // the tab cards nor the protection hero. Both would be wrong here: the
         // wizard should not offer the tabs it is still explaining, and the hero
         // is the decision its last step exists to make.
-        admin_page::shell_open( [ 'nav' => false ] );
+        admin_page::shell_open( [ 'nav' => false, 'brand_heading' => false ] );
 
         echo '<div class="mshield-setup">';
 
@@ -613,7 +613,7 @@ class setup_wizard {
 
         printf(
             '<button type="submit" name="mshield_setup_next" value="1" class="mshield-btn is-primary">%s</button>',
-            $last ? esc_html__( 'Finish', 'mighty-shield' ) : esc_html__( 'Continue &rarr;', 'mighty-shield' )
+            $last ? esc_html__( 'Finish', 'mighty-shield' ) : esc_html__( 'Continue', 'mighty-shield' )
         );
 
         echo '</div>';

@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "assets/css/mshield-admin.css"
+        ],
+        "createdAt": "2026-11-28T22:10:42.970Z",
+        "reason": "Claude, from the stylesheet's own comment above the risk-level rule: the 3px edge is one of three redundant cues (tint, edge, dot) that stop a risk level being carried by colour alone, because the lime and amber inks fail 4.5:1 at that size. Both instances are this file's signature severity device - one on a table cell (not a rounded box, so the corner clash the rule describes cannot arise) and one a top cap on a scale cell, where it is the only severity cue present. The genuine defect the detector found here, a 3px border mitring into a 10px radius, was fixed by moving it to an inset shadow that follows the curve. Scoped to this one file so the rule still fires elsewhere."
+      }
+    ]
+  }
+}

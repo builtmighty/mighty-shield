@@ -52,7 +52,7 @@ setup_wizard::form_open( 'challenge' );
                 'off'          => __( 'Off', 'mighty-shield' ),
                 'turnstile'    => __( 'Cloudflare Turnstile', 'mighty-shield' ),
                 'recaptcha_v3' => __( 'Google reCAPTCHA v3', 'mighty-shield' ),
-            ], $mshield_provider );
+            ], $mshield_provider, [], __( 'Bot challenge provider', 'mighty-shield' ) );
             ?>
             <p class="description">
                 <?php esc_html_e( 'Both are free. Turnstile does not track visitors, which is the usual reason to prefer it.', 'mighty-shield' ); ?>

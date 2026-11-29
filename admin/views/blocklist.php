@@ -36,9 +36,9 @@ $current_ip = ip_utils::get_client_ip();
                 </td>
             </tr>
             <tr>
-                <th scope="row"><?php esc_html_e( 'Value', 'mighty-shield' ); ?></th>
+                <th scope="row"><label for="mshield_block_new_ip"><?php esc_html_e( 'Value', 'mighty-shield' ); ?></label></th>
                 <td>
-                    <input type="text" name="mshield_block_new_ip" value="" class="regular-text" placeholder="e.g. 192.168.1.1, 10.0.0.0/8, someone@example.com" />
+                    <input type="text" name="mshield_block_new_ip" id="mshield_block_new_ip" value="" class="regular-text" placeholder="e.g. 192.168.1.1, 10.0.0.0/8, someone@example.com" />
                     <p class="description"><?php esc_html_e( 'Your current IP address: ', 'mighty-shield' ); ?><code><?php echo esc_html( $current_ip ); ?></code></p>
                 </td>
             </tr>

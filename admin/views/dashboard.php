@@ -118,7 +118,7 @@ $mshield_scoring_url = admin_url( 'admin.php?page=mighty-shield&tab=scoring' );
                 <a class="mshield-btn is-primary is-small" href="<?php echo esc_url( $mshield_queue ); ?>"><?php esc_html_e( 'Open queue', 'mighty-shield' ); ?></a>
             <?php else : ?>
                 <p class="mshield-empty"><?php esc_html_e( 'Nothing waiting.', 'mighty-shield' ); ?></p>
-                <a class="mshield-card-link" href="<?php echo esc_url( $mshield_queue ); ?>"><?php esc_html_e( 'Open queue', 'mighty-shield' ); ?> &rarr;</a>
+                <a class="mshield-card-link" href="<?php echo esc_url( $mshield_queue ); ?>"><?php esc_html_e( 'Open queue', 'mighty-shield' ); ?></a>
             <?php endif; ?>
         </div>
 
@@ -150,7 +150,7 @@ $mshield_scoring_url = admin_url( 'admin.php?page=mighty-shield&tab=scoring' );
                     </span>
                 </div>
                 <p class="description"><?php esc_html_e( 'Of the last 30 days of orders, re-rated against the thresholds on Shielding.', 'mighty-shield' ); ?></p>
-                <a class="mshield-card-link" href="<?php echo esc_url( admin_url( 'admin.php?page=mighty-shield&tab=blocking' ) ); ?>"><?php esc_html_e( 'Shielding', 'mighty-shield' ); ?> &rarr;</a>
+                <a class="mshield-card-link" href="<?php echo esc_url( admin_url( 'admin.php?page=mighty-shield&tab=blocking' ) ); ?>"><?php esc_html_e( 'Shielding', 'mighty-shield' ); ?></a>
             <?php endif; ?>
         </div>
 
@@ -172,7 +172,7 @@ $mshield_scoring_url = admin_url( 'admin.php?page=mighty-shield&tab=scoring' );
                                 );
                                 ?>
                             </span>
-                            <a class="mshield-card-link" href="<?php echo esc_url( $mshield_scoring_url . '#mshield-sig-' . $mshield_key ); ?>"><?php esc_html_e( 'Adjust', 'mighty-shield' ); ?> &rarr;</a>
+                            <a class="mshield-card-link" href="<?php echo esc_url( $mshield_scoring_url . '#mshield-sig-' . $mshield_key ); ?>"><?php esc_html_e( 'Adjust', 'mighty-shield' ); ?></a>
                         </li>
                     <?php endforeach; ?>
                     <?php foreach( $mshield_ov as $mshield_pair ) : ?>
@@ -188,7 +188,7 @@ $mshield_scoring_url = admin_url( 'admin.php?page=mighty-shield&tab=scoring' );
                                 );
                                 ?>
                             </span>
-                            <a class="mshield-card-link" href="<?php echo esc_url( $mshield_scoring_url . '#mshield-sig-' . $mshield_pair['a'] ); ?>"><?php esc_html_e( 'Adjust', 'mighty-shield' ); ?> &rarr;</a>
+                            <a class="mshield-card-link" href="<?php echo esc_url( $mshield_scoring_url . '#mshield-sig-' . $mshield_pair['a'] ); ?>"><?php esc_html_e( 'Adjust', 'mighty-shield' ); ?></a>
                         </li>
                     <?php endforeach; ?>
                 </ul>
@@ -226,7 +226,7 @@ $mshield_scoring_url = admin_url( 'admin.php?page=mighty-shield&tab=scoring' );
                 <div class="mshield-card-sub"><?php esc_html_e( 'Past 7 days', 'mighty-shield' ); ?></div>
             </div>
             <span class="mshield-spacer"></span>
-            <a href="<?php echo esc_url( admin_url( 'admin.php?page=mighty-shield&tab=logs' ) ); ?>" class="mshield-card-link"><?php esc_html_e( 'All logs', 'mighty-shield' ); ?> &rarr;</a>
+            <a href="<?php echo esc_url( admin_url( 'admin.php?page=mighty-shield&tab=logs' ) ); ?>" class="mshield-card-link"><?php esc_html_e( 'All logs', 'mighty-shield' ); ?></a>
         </div>
         <?php if( empty( $top_ips ) ) : ?>
             <p class="mshield-empty is-padded"><?php esc_html_e( 'Nothing blocked in the past 7 days.', 'mighty-shield' ); ?></p>

@@ -20,14 +20,83 @@
     --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.05);
     --shadow-lg:0 12px 32px rgba(16,24,40,.14);
     --ok:#00a32a; --warn:#dba617; --danger:#d63638; --flag:#8c5ce6;
-    --ink-danger:#c22b2d; --ink-warn:#96700a; --ink-flag:#6f43cc; --ink-ok:#0a7c26;
-    --ink-orange:#c2570f; --ink-lime:#4a9c1f;
+
+    /* Marks, not text. Dots, 3px row edges, gauge arcs, icon wells.
+       WCAG asks 3:1 of these rather than 4.5:1, and the vivid values are fine
+       at 3:1 -- so these are EXACTLY the hues the inks used to be, and nothing
+       that is drawn rather than read changes appearance. */
+    --lime:#4a9c1f; --orange:#c2570f;
+
+    /* Text inks. Each is read, so each owes 4.5:1 -- on --surface, on
+       --surface-2, on --bg, and on its own tint over a card, which is the case
+       that actually bites. Four of the six failed: --ink-lime was 3.46 on
+       white, --ink-warn and --ink-orange were 4.55 and 4.50 on white and under
+       4.5 on anything else, and --fg-3 was 4.33 on the page background, which
+       is exactly where the setup rail labels sit. Only lightness moved; hue is
+       held to within half a degree. --ink-danger and --ink-flag already passed
+       and are untouched. The ramp still READS the same because of the
+       --lime/--orange split above: the dot keeps the old colour, the words
+       darkened. */
+    --ink-danger:#c22b2d; --ink-warn:#876509; --ink-flag:#6f43cc; --ink-ok:#0a7925;
+    --ink-orange:#a74b0d; --ink-lime:#397718;
+
+    /* The chart's three series. Separate from the ramp because a series line
+       has two jobs: tell itself from the other two, and stay visible on the
+       card. --warn is 2.22:1 on white, so the rate-limited line was all but
+       invisible in light mode -- and nobody noticed because these colours were
+       hardcoded in the JS where no token could reach them. */
+    --chart-blocked:#d63638; --chart-rate:#b07d0d; --chart-flagged:#8c5ce6;
+
     /* The same hues as the inks, as a wash a row can carry. */
     --tint-ok:rgba(0,163,42,.055); --tint-lime:rgba(74,156,31,.06); --tint-warn:rgba(219,166,23,.075);
     --tint-orange:rgba(194,87,15,.06); --tint-danger:rgba(214,54,56,.05);
 
     --sans:'Public Sans',ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
     --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+
+    /* ---- Scales ----
+       Colour, shadow and type were tokenised from the start; spacing, radius,
+       size and timing were not, so the file drifted to eleven radii, padding at
+       1px granularity and five transition durations. This is the ladder the UI
+       was already drawn on, written down.
+
+       NO NEW LITERALS. A hardcoded px value in this file from here on is a
+       decision that nothing else can follow.
+
+       Deliberately NOT on this ladder, because converting them would break
+       arithmetic rather than tidy it: the .mshield-tri geometry, where the 6px
+       in calc((100% - 6px)/4) IS two times the 3px padding; the
+       checkbox-as-switch sizes; every grid track and min-width; and the SVG
+       user units in .mshield-gauge and the chart, which scale with a viewBox
+       and are not pixels at all. */
+
+    /* A 2px grain, because that is what this file was already drawn on.
+       186 spacing values now read from this ladder. About eighty remain as
+       literals on odd steps (5, 7, 9, 11, 13px): those are optical
+       adjustments inside components, and moving each a pixel to fit the
+       ladder is a visual change that wants eyes on the rendered screen
+       rather than a search and replace. Convert them as you touch their
+       component. New work takes a step from here. */
+    --sp-1:2px;  --sp-2:4px;  --sp-3:6px;  --sp-4:8px;  --sp-5:10px;
+    --sp-6:12px; --sp-7:14px; --sp-8:16px; --sp-9:18px; --sp-10:20px;
+    --sp-11:24px; --sp-12:28px; --sp-13:40px;
+
+    --radius-xs:3px; --radius-sm:6px; --radius-md:8px; --radius-lg:10px;
+    --radius-xl:12px; --radius-pill:999px; --radius-round:50%;
+
+    /* The half-pixel sizes stay. WordPress admin body text is 13px and this UI
+       is built underneath it, so nine of these sixteen sit between 10.5 and 14
+       -- that four-pixel band IS the hierarchy of a dense settings screen.
+       12.5px is the most-used size in the file; rounding it to 12 collides it
+       with .description and to 13 with body text, and either way a level of
+       hierarchy disappears. That is a redesign, not a repair. */
+    --text-2xs:10.5px; --text-xs:11px;  --text-sm:11.5px;  --text-base:12px;
+    --text-md:12.5px;  --text-lg:13px;  --text-lgx:13.5px; --text-xl:14px;
+    --text-2xl:15.5px; --text-3xl:16px; --text-4xl:22px;   --text-5xl:23px;
+    --text-6xl:30px;
+
+    --dur-fast:120ms; --dur-base:180ms; --dur-enter:300ms; --dur-flash:2600ms;
+    --ease-out:cubic-bezier(.22,1,.36,1);
 
     font-family:var(--sans);
     color:var(--fg);
@@ -43,6 +112,8 @@
     --ink-orange:#ff9d5c; --ink-lime:#a8e063;
     --tint-ok:rgba(87,217,127,.07); --tint-lime:rgba(168,224,99,.07); --tint-warn:rgba(240,195,75,.08);
     --tint-orange:rgba(255,157,92,.07); --tint-danger:rgba(255,143,145,.07);
+    --lime:#a8e063; --orange:#ff9d5c;
+    --chart-blocked:#ff8f91; --chart-rate:#f0c34b; --chart-flagged:#b69dff;
 }
 
 /* "System" theme: no explicit choice, so follow the OS. Same dark tokens as
@@ -58,16 +129,18 @@
         --ink-orange:#ff9d5c; --ink-lime:#a8e063;
         --tint-ok:rgba(87,217,127,.07); --tint-lime:rgba(168,224,99,.07); --tint-warn:rgba(240,195,75,.08);
         --tint-orange:rgba(255,157,92,.07); --tint-danger:rgba(255,143,145,.07);
+        --lime:#a8e063; --orange:#ff9d5c;
+        --chart-blocked:#ff8f91; --chart-rate:#f0c34b; --chart-flagged:#b69dff;
     }
 }
 
 /* Give the plugin screen its own background inside the WP content column. */
 .mshield-app {
     max-width:1200px;
-    margin:16px 20px 40px 2px;
+    margin:var(--sp-8) var(--sp-10) var(--sp-13) var(--sp-1);
     padding:0;
     background:var(--bg);
-    animation:ms-in .3s cubic-bezier(.22,1,.36,1);
+    animation:ms-in var(--dur-enter) var(--ease-out);
 }
 /* The manual is a menu and a reading column; both use the whole width. */
 .mshield-app.is-tab-documentation { max-width:none; }
@@ -94,42 +167,45 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 @keyframes ms-drawer { from{opacity:0;transform:translateX(24px)} to{opacity:1;transform:none} }
 
 /* ---------- Header ---------- */
-.mshield-header { display:flex; align-items:flex-start; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
+.mshield-header { display:flex; align-items:flex-start; gap:var(--sp-8); flex-wrap:wrap; margin-bottom:var(--sp-10); }
 .mshield-header .ms-brandmark {
-    width:38px; height:38px; border-radius:9px; background:var(--brand);
+    width:38px; height:38px; border-radius:var(--radius-lg); background:var(--brand);
     display:flex; align-items:center; justify-content:center; color:#fff;
     box-shadow:0 4px 12px rgba(56,88,233,.28); flex:none;
 }
-.mshield-header h1 { margin:0; font-size:23px; font-weight:700; letter-spacing:-.02em; color:var(--fg); padding:0; }
+/* h1 on a settings tab, p in the setup wizard, where each step owns the
+   page's heading. Identical either way; see shell_open(). */
+.mshield-header h1,
+.mshield-header .mshield-brandtitle { margin:0; font-size:var(--text-5xl); font-weight:700; letter-spacing:-.02em; color:var(--fg); padding:0; }
 .mshield-title-row { display:flex; align-items:center; gap:9px; }
-.mshield-tagline { font-size:13px; color:var(--fg-2); margin-top:2px; }
+.mshield-tagline { font-size:var(--text-lg); color:var(--fg-2); margin-top:var(--sp-1); }
 .mshield-version {
-    font-family:var(--mono); font-size:11px; padding:2px 7px; border-radius:20px;
+    font-family:var(--mono); font-size:var(--text-xs); padding:var(--sp-1) 7px; border-radius:var(--radius-pill);
     background:var(--surface-2); border:1px solid var(--line); color:var(--fg-3);
 }
 .mshield-spacer { flex:1; }
 
 /* ---------- Buttons ---------- */
 .mshield-btn {
-    display:inline-flex; align-items:center; gap:7px; padding:8px 13px; border-radius:7px;
+    display:inline-flex; align-items:center; gap:7px; padding:var(--sp-4) 13px; border-radius:var(--radius-md);
     border:1px solid var(--line); background:var(--surface); color:var(--fg); cursor:pointer;
-    font-size:13px; font-weight:500; box-shadow:var(--shadow); text-decoration:none; line-height:1.2;
+    font-size:var(--text-lg); font-weight:500; box-shadow:var(--shadow); text-decoration:none; line-height:1.2;
 }
 .mshield-btn:hover { background:var(--surface-2); color:var(--fg); }
 .mshield-btn.is-primary { border-color:transparent; background:var(--brand); color:var(--on-brand); font-weight:600; }
 .mshield-btn.is-primary:hover { filter:brightness(1.08); background:var(--brand); color:var(--on-brand); }
 .mshield-btn.is-danger { border-color:transparent; background:var(--danger); color:#fff; font-weight:600; }
-.mshield-btn.is-small { padding:6px 11px; font-size:12.5px; }
+.mshield-btn.is-small { padding:var(--sp-3) 11px; font-size:var(--text-md); }
 
 /* ---------- Card-grid nav ---------- */
 /* One card per column on a single row, however many tabs there are. minmax(0,1fr)
    lets columns shrink below their content width so the row never wraps. */
 .mshield-navcards {
-    display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:10px; margin-bottom:14px;
+    display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:var(--sp-5); margin-bottom:var(--sp-7);
 }
 .mshield-navcard {
-    display:flex; flex-direction:column; align-items:flex-start; gap:9px; padding:13px 12px; min-width:0;
-    border-radius:10px; cursor:pointer; text-align:left; font-size:13px; font-weight:600;
+    display:flex; flex-direction:column; align-items:flex-start; gap:9px; padding:13px var(--sp-6); min-width:0;
+    border-radius:var(--radius-lg); cursor:pointer; text-align:left; font-size:var(--text-lg); font-weight:600;
     background:var(--surface); color:var(--fg); border:1px solid var(--line); box-shadow:var(--shadow);
     text-decoration:none;
 }
@@ -140,30 +216,47 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-navcard.is-active:hover { color:var(--on-brand); }
 
 /* ---------- Cards ---------- */
-.mshield-card {
-    background:var(--surface); border:1px solid var(--line); border-radius:12px;
-    box-shadow:var(--shadow); padding:18px 20px;
+/* One card, two names.
+   .mshield-card and .mshield-section were the same object declared twice, and
+   the copies had already begun to differ (one set a colour, the other did
+   not). They stay two names because they are used differently: a section is
+   stacked straight onto the page and needs its own bottom margin, a card sits
+   inside .mshield-stack and takes its spacing from the parent's gap. So the
+   LOOK is stated once here and .mshield-section adds only the margin. */
+.mshield-card,
+.mshield-app .mshield-section {
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-xl);
+    box-shadow:var(--shadow); padding:var(--sp-9) var(--sp-10); color:var(--fg);
 }
 .mshield-card.is-flush { padding:0; overflow:hidden; }
-.mshield-card-head { display:flex; align-items:center; gap:12px; padding:15px 18px; border-bottom:1px solid var(--line-2); }
+.mshield-card-head { display:flex; align-items:center; gap:var(--sp-6); padding:15px var(--sp-9); border-bottom:1px solid var(--line-2); }
 /* One heading style: the section h2 and the card title are the same thing. */
-.mshield-app .mshield-card-title { font-size:16px; font-weight:650; margin:0 0 6px; padding:0; color:var(--fg); }
+.mshield-app .mshield-card-title { font-size:var(--text-3xl); font-weight:650; margin:0 0 var(--sp-3); padding:0; color:var(--fg); }
 .mshield-app .mshield-card-head .mshield-card-title { margin:0; }
-.mshield-app .mshield-card-link { font-size:13px; font-weight:600; color:var(--brand); text-decoration:none; }
+.mshield-app .mshield-card-link { font-size:var(--text-lg); font-weight:600; color:var(--brand); text-decoration:none; }
+/* The arrow belongs to the link, not to the sentence.
+   It used to be written into each label as a &rarr; entity -- which meant it
+   also went into the .pot file, so every translator had to carry an HTML
+   entity through into their language and put it on the correct side of the
+   text. In a right-to-left locale it was on the wrong side regardless.
+   As a pseudo-element it is a property of the component, it flips with
+   direction, and the translated string is just the words. */
+.mshield-app .mshield-card-link::after { content:"92"; margin-inline-start:.4em; }
+.mshield-app .mshield-card-link:hover::after { text-decoration:none; }
 .mshield-app .mshield-card-link:hover { text-decoration:underline; }
-.mshield-card-sub { font-size:12.5px; color:var(--fg-2); margin-top:2px; }
-.mshield-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; }
-.mshield-stack { display:flex; flex-direction:column; gap:18px; }
+.mshield-card-sub { font-size:var(--text-md); color:var(--fg-2); margin-top:var(--sp-1); }
+.mshield-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:var(--sp-7); }
+.mshield-stack { display:flex; flex-direction:column; gap:var(--sp-9); }
 
 /* ---------- Hero (protection status) ---------- */
 .mshield-hero {
-    display:flex; align-items:center; gap:16px; flex-wrap:wrap; position:relative; overflow:hidden;
-    background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px 18px; box-shadow:var(--shadow);
+    display:flex; align-items:center; gap:var(--sp-8); flex-wrap:wrap; position:relative; overflow:hidden;
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-xl); padding:var(--sp-8) var(--sp-9); box-shadow:var(--shadow);
 }
 .mshield-hero .ms-accent { position:absolute; inset:0 auto 0 0; width:3px; background:var(--ok); }
 .mshield-hero.is-off .ms-accent { background:var(--danger); }
 .mshield-hero .ms-ico {
-    width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+    width:40px; height:40px; border-radius:var(--radius-round); display:flex; align-items:center; justify-content:center;
     background:rgba(0,163,42,.1); color:var(--ok); flex:none;
 }
 .mshield-hero.is-off .ms-ico { background:rgba(214,54,56,.1); color:var(--danger); }
@@ -171,8 +264,8 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    the hero cannot be read as "enforcing" at a glance. */
 .mshield-hero.is-observing .ms-accent { background:var(--warn); }
 .mshield-hero.is-observing .ms-ico    { background:rgba(219,166,23,.14); color:var(--ink-warn); }
-.mshield-hero-title { font-size:15.5px; font-weight:650; }
-.mshield-hero-meta { font-size:12.5px; color:var(--fg-2); margin-top:3px; font-family:var(--mono); }
+.mshield-hero-title { font-size:var(--text-2xl); font-weight:650; }
+.mshield-hero-meta { font-size:var(--text-md); color:var(--fg-2); margin-top:3px; font-family:var(--mono); }
 
 /* The hero sits between the nav and the page on every tab now, rather than
    being the first item of the Dashboard's stack, so it carries its own spacing
@@ -185,13 +278,13 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    outlined version scoped to .mshield-table, so the same "Available" state was
    drawn two different ways depending on which screen you were on. */
 .mshield-pill {
-    display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:600;
-    padding:3px 9px; border-radius:20px; white-space:nowrap;
+    display:inline-flex; align-items:center; gap:5px; font-size:var(--text-sm); font-weight:600;
+    padding:3px 9px; border-radius:var(--radius-pill); white-space:nowrap;
     /* Unmodified pills -- a count, an em dash, "never" -- still read as chips
        rather than as bare text, which is what the table version gave them. */
     background:var(--surface-2); color:var(--fg-2);
 }
-.mshield-pill .dot { width:6px; height:6px; border-radius:50%; background:currentColor; }
+.mshield-pill .dot { width:6px; height:6px; border-radius:var(--radius-round); background:currentColor; }
 .mshield-pill.is-ok { background:rgba(0,163,42,.11); color:var(--ink-ok); }
 .mshield-pill.is-blocked,
 .mshield-pill.is-danger { background:rgba(214,54,56,.10); color:var(--ink-danger); }
@@ -204,16 +297,6 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-pill.is-muted { background:var(--surface-2); color:var(--fg-3); }
 
 /* ---------- Toggle switch ---------- */
-.mshield-toggle {
-    width:42px; height:24px; border-radius:20px; background:var(--fg-3); position:relative;
-    display:inline-block; cursor:pointer; border:0; padding:0; vertical-align:middle; flex:none;
-}
-.mshield-toggle .knob {
-    position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%; background:#fff;
-    box-shadow:0 1px 2px rgba(0,0,0,.28); transition:left .16s ease;
-}
-.mshield-toggle.is-on { background:var(--ok); }
-.mshield-toggle.is-on .knob { left:21px; }
 
 /* ---------- Three-state protection control ---------- */
 /* Disabled / Observing / Active. A sliding knob rides behind three icon
@@ -221,13 +304,13 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    is a single click rather than a cycle. */
 .mshield-tri {
     position:relative; display:inline-flex; align-items:center; gap:0;
-    padding:3px; border-radius:999px; flex:none;
+    padding:3px; border-radius:var(--radius-pill); flex:none;
     background:var(--surface-2); border:1px solid var(--line);
 }
 .mshield-tri .ms-knob {
-    position:absolute; top:3px; left:3px; width:32px; height:26px; border-radius:999px;
+    position:absolute; top:3px; left:3px; width:32px; height:26px; border-radius:var(--radius-pill);
     background:var(--surface); box-shadow:var(--shadow);
-    transition:transform .18s cubic-bezier(.22,1,.36,1), background-color .18s ease;
+    transition:transform var(--dur-base) var(--ease-out), background-color var(--dur-base) ease;
 }
 .mshield-tri.at-observing .ms-knob { transform:translateX(32px); }
 .mshield-tri.at-active    .ms-knob { transform:translateX(64px); }
@@ -240,8 +323,8 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-tri .ms-opt {
     position:relative; z-index:1; box-sizing:border-box;
     width:32px; height:26px; display:inline-flex; align-items:center; justify-content:center;
-    color:var(--fg-3); border-radius:999px; text-decoration:none;
-    transition:color .16s ease;
+    color:var(--fg-3); border-radius:var(--radius-pill); text-decoration:none;
+    transition:color var(--dur-base) ease;
 }
 .mshield-tri .ms-opt:hover { color:var(--fg-2); }
 .mshield-tri .ms-opt:focus-visible {
@@ -253,10 +336,6 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-tri.at-observing .ms-opt.is-now { color:var(--ink-warn); }
 .mshield-tri.at-active    .ms-opt.is-now { color:var(--ink-ok); }
 .mshield-tri .ms-opt svg { display:block; }
-
-@media (prefers-reduced-motion: reduce) {
-    .mshield-tri .ms-knob { transition:none; }
-}
 
 /* Full-width, four-state, text-label variant of the same switch, for the
    scoring profile. The dashboard's is icon-only with fixed 32px cells; this one
@@ -285,7 +364,7 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
 .mshield-tri.is-full .ms-opt {
     flex:1 1 0; width:auto; min-width:0; height:auto;
-    padding:9px 10px; font-size:13px; font-weight:650; line-height:1.2;
+    padding:9px var(--sp-5); font-size:var(--text-lg); font-weight:650; line-height:1.2;
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .mshield-tri.is-full .ms-opt:hover { color:var(--fg); }
@@ -308,68 +387,69 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-tri.is-full.at-custom .ms-opt.is-static:hover { color:var(--fg-2); }
 
 @media ( max-width: 782px ) {
-    .mshield-tri.is-full .ms-opt { padding:9px 4px; font-size:12px; }
+    .mshield-tri.is-full .ms-opt { padding:9px var(--sp-2); font-size:var(--text-base); }
 }
 
 /* ---------- Stat cards ---------- */
-.mshield-statcard { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px 17px; box-shadow:var(--shadow); }
-.mshield-statcard .ms-label { display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:var(--fg-2); }
+.mshield-statcard { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-xl); padding:var(--sp-8); box-shadow:var(--shadow); }
+.mshield-statcard .ms-label { display:flex; align-items:center; gap:var(--sp-4); font-size:var(--text-md); font-weight:600; color:var(--fg-2); }
 .mshield-statcard.is-blocked .ms-label { color:var(--ink-danger); }
 .mshield-statcard.is-rate .ms-label { color:var(--ink-warn); }
 .mshield-statcard.is-flag .ms-label { color:var(--ink-flag); }
-.mshield-statcard .ms-big { display:flex; align-items:baseline; gap:8px; margin:9px 0 12px; }
-.mshield-statcard .ms-big .n { font-size:30px; font-weight:700; letter-spacing:-.03em; }
-.mshield-statcard .ms-big .u { font-size:12px; color:var(--fg-3); }
-.mshield-statcard .ms-row { display:flex; justify-content:space-between; font-size:12.5px; color:var(--fg-2); padding:7px 0; border-top:1px solid var(--line-2); }
+.mshield-statcard .ms-big { display:flex; align-items:baseline; gap:var(--sp-4); margin:9px 0 var(--sp-6); }
+.mshield-statcard .ms-big .n { font-size:var(--text-6xl); font-weight:700; letter-spacing:-.03em; }
+.mshield-statcard .ms-big .u { font-size:var(--text-base); color:var(--fg-3); }
+.mshield-statcard .ms-row { display:flex; justify-content:space-between; font-size:var(--text-md); color:var(--fg-2); padding:7px 0; border-top:1px solid var(--line-2); }
 .mshield-statcard .ms-row .v { font-family:var(--mono); color:var(--fg); }
 
 /* ---------- Chart ---------- */
 .mshield-chart { width:100%; height:auto; display:block; overflow:visible; }
-.mshield-legend { display:flex; gap:16px; font-size:12.5px; color:var(--fg-2); flex-wrap:wrap; }
-.mshield-legend span { display:flex; align-items:center; gap:6px; }
-.mshield-legend i { width:9px; height:9px; border-radius:2px; display:inline-block; }
+.mshield-legend { display:flex; gap:var(--sp-8); font-size:var(--text-md); color:var(--fg-2); flex-wrap:wrap; }
+.mshield-legend span { display:flex; align-items:center; gap:var(--sp-3); }
+.mshield-legend i { width:9px; height:9px; border-radius:var(--radius-xs); display:inline-block; }
 .mshield-chartbox { position:relative; }
-.mshield-range { display:flex; gap:6px; margin-bottom:10px; }
+.mshield-range { display:flex; gap:var(--sp-3); margin-bottom:var(--sp-5); }
 .mshield-range-btn {
-    padding:5px 12px; border-radius:999px; border:1px solid var(--line); background:var(--surface);
-    color:var(--fg-2); font-size:12.5px; font-weight:600; cursor:pointer;
+    padding:5px var(--sp-6); border-radius:var(--radius-pill); border:1px solid var(--line); background:var(--surface);
+    color:var(--fg-2); font-size:var(--text-md); font-weight:600; cursor:pointer;
 }
 .mshield-range-btn:hover { border-color:var(--brand); color:var(--fg); }
 .mshield-range-btn.is-active { background:var(--brand); border-color:transparent; color:var(--on-brand); }
 .mshield-charttip {
     position:absolute; top:8px; left:0; pointer-events:none; z-index:3;
-    background:var(--fg); color:var(--surface); border-radius:8px; padding:8px 10px; font-size:12px;
-    box-shadow:var(--shadow-lg); min-width:132px; transition:opacity .1s ease;
+    background:var(--fg); color:var(--surface); border-radius:var(--radius-md); padding:var(--sp-4) var(--sp-5); font-size:var(--text-base);
+    box-shadow:var(--shadow-lg); min-width:132px; transition:opacity var(--dur-fast) ease;
 }
-.mshield-charttip .t-label { font-family:var(--mono); font-size:11px; opacity:.7; margin-bottom:4px; }
-.mshield-charttip .t-row { display:flex; align-items:center; gap:6px; line-height:1.7; }
-.mshield-charttip .t-row i { width:8px; height:8px; border-radius:2px; display:inline-block; }
+.mshield-charttip .t-label { font-family:var(--mono); font-size:var(--text-xs); opacity:.7; margin-bottom:var(--sp-2); }
+.mshield-charttip .t-row { display:flex; align-items:center; gap:var(--sp-3); line-height:1.7; }
+.mshield-charttip .t-row i { width:8px; height:8px; border-radius:var(--radius-xs); display:inline-block; }
 .mshield-charttip .t-row b { margin-left:auto; font-variant-numeric:tabular-nums; }
 
 /* Drawer IP-intel block. */
-.mshield-ipintel .mshield-btn { margin-top:2px; }
+.mshield-ipintel .mshield-btn { margin-top:var(--sp-1); }
 
 /* ---------- Top IPs ---------- */
-.mshield-iprow { display:flex; align-items:center; gap:14px; padding:12px 18px; border-bottom:1px solid var(--line-2); }
+.mshield-iprow { display:flex; align-items:center; gap:var(--sp-7); padding:var(--sp-6) var(--sp-9); border-bottom:1px solid var(--line-2); }
 .mshield-iprow:last-child { border-bottom:0; }
 .mshield-iprow .ipmeta { flex:1 1 auto; min-width:0; }
-.mshield-iprow .ip { font-size:13.5px; overflow-wrap:anywhere; display:block; }
-.mshield-iprow .loc { display:block; font-size:12px; color:var(--fg-2); margin-top:2px; overflow-wrap:anywhere; }
+.mshield-iprow .ip { font-size:var(--text-lgx); overflow-wrap:anywhere; display:block; }
+.mshield-iprow .loc { display:block; font-size:var(--text-base); color:var(--fg-2); margin-top:var(--sp-1); overflow-wrap:anywhere; }
 .mshield-iprow .loc .org { color:var(--fg-3); }
-.mshield-iprow .bar { flex:0 0 150px; height:6px; border-radius:3px; background:var(--surface-2); overflow:hidden; }
-.mshield-iprow .bar > span { display:block; height:100%; background:var(--danger); border-radius:3px; }
-.mshield-iprow .count { font-family:var(--mono); font-size:13.5px; font-weight:600; width:56px; text-align:right; flex:none; }
-.mshield-iprow .ip-logs { font-size:12.5px; color:var(--brand); font-weight:600; flex:none; }
+.mshield-iprow .bar { flex:0 0 150px; height:6px; border-radius:var(--radius-xs); background:var(--surface-2); overflow:hidden; }
+.mshield-iprow .bar > span { display:block; height:100%; background:var(--danger); border-radius:var(--radius-xs); }
+.mshield-iprow .count { font-family:var(--mono); font-size:var(--text-lgx); font-weight:600; width:56px; text-align:right; flex:none; }
+.mshield-iprow .ip-logs { font-size:var(--text-md); color:var(--brand); font-weight:600; flex:none; }
 @media screen and (max-width:600px) { .mshield-iprow .bar { display:none; } }
 
 /* ---------- Logs table ---------- */
-.mshield-filters { display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin-bottom:16px; }
+.mshield-filters { display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin-bottom:var(--sp-8); }
 .mshield-search { position:relative; flex:1; min-width:220px; }
 .mshield-search svg { position:absolute; left:11px; top:50%; transform:translateY(-50%); }
 .mshield-input, .mshield-select {
-    padding:9px 12px; border-radius:8px; border:1px solid var(--line); background:var(--surface);
-    color:var(--fg); font-size:13px; outline:none;
+    padding:9px var(--sp-6); border-radius:var(--radius-md); border:1px solid var(--line); background:var(--surface);
+    color:var(--fg); font-size:var(--text-lg); outline:none;
 }
+/* 33px is the width of the search icon plus its inset, not a spacing step. */
 .mshield-search .mshield-input { width:100%; padding-left:33px; }
 .mshield-input:focus, .mshield-select:focus { border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft); }
 
@@ -390,25 +470,36 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    gap only became obvious when a column was removed. */
 .mshield-app .mshield-tablewrap { display:block; overflow-x:auto; }
 .mshield-app .mshield-tablewrap > .mshield-table { min-width:900px; }
-.mshield-bulkbar { display:flex; align-items:center; gap:9px; padding:11px 16px; border-bottom:1px solid var(--line-2); background:var(--surface-2); }
+.mshield-bulkbar { display:flex; align-items:center; gap:9px; padding:11px var(--sp-8); border-bottom:1px solid var(--line-2); background:var(--surface-2); }
 .mshield-logrow {
     display:grid; grid-template-columns:34px 92px 172px 116px minmax(180px,1fr) 104px 60px;
-    align-items:center; gap:12px; min-width:860px; padding:12px 16px; border-bottom:1px solid var(--line-2); font-size:13px;
+    align-items:center; gap:var(--sp-6); min-width:860px; padding:var(--sp-6) var(--sp-8); border-bottom:1px solid var(--line-2); font-size:var(--text-lg);
 }
 /* Let long values (IPv6, endpoints) wrap inside their own column instead of
    bleeding into the next one. */
 .mshield-logrow > * { min-width:0; }
 .mshield-logrow > span { overflow-wrap:anywhere; }
-.mshield-logrow.is-head { padding:10px 16px; border-bottom:1px solid var(--line); font-size:11px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--fg-3); background:var(--surface); }
+.mshield-logrow.is-head { padding:var(--sp-5) var(--sp-8); border-bottom:1px solid var(--line); font-size:var(--text-xs); font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--fg-3); background:var(--surface); }
 .mshield-logrow.is-clickable { cursor:pointer; }
 .mshield-logrow.is-clickable:hover { background:var(--surface-2); }
-.mshield-logrow .details-link { font-size:12.5px; color:var(--brand); font-weight:600; }
-.mshield-logfoot { display:flex; align-items:center; gap:10px; padding:11px 16px; border-top:1px solid var(--line); background:var(--surface-2); font-size:12.5px; color:var(--fg-2); }
+.mshield-logrow .details-link {
+    font-size:var(--text-md); color:var(--brand); font-weight:600;
+    /* It is a <button> now, so it has a button's chrome to shed. It still
+       looks and sits exactly where the old <span> did. */
+    background:none; border:0; padding:0; font-family:inherit; cursor:pointer; text-align:left;
+}
+/* Cell classes, replacing three inline style attributes repeated on every
+   row of the log. */
+.mshield-logrow .ms-when     { font-size:var(--text-md); color:var(--fg-2); }
+.mshield-logrow .ms-ip       { font-size:var(--text-md); }
+.mshield-logrow .ms-endpoint { font-size:var(--text-base); color:var(--fg-2); }
+.mshield-logrow .mshield-pill { justify-self:start; }
+.mshield-logfoot { display:flex; align-items:center; gap:var(--sp-5); padding:11px var(--sp-8); border-top:1px solid var(--line); background:var(--surface-2); font-size:var(--text-md); color:var(--fg-2); }
 
 /* ---------- Info banner ---------- */
 .mshield-banner {
-    display:flex; align-items:flex-start; gap:11px; padding:13px 15px; border-radius:10px;
-    background:var(--brand-soft); border:1px solid rgba(56,88,233,.22); font-size:13px; color:var(--fg); line-height:1.5;
+    display:flex; align-items:flex-start; gap:11px; padding:13px 15px; border-radius:var(--radius-lg);
+    background:var(--brand-soft); border:1px solid rgba(56,88,233,.22); font-size:var(--text-lg); color:var(--fg); line-height:1.5;
 }
 
 /* A banner for something actually wrong, rather than something worth knowing.
@@ -429,13 +520,13 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
 /* A degraded warning carries a Dismiss control, so the message takes the room
    and the button sits at the far end rather than wrapping under it. */
-.mshield-banner.ms-degraded { margin-bottom:18px; justify-content:space-between; align-items:center; }
+.mshield-banner.ms-degraded { margin-bottom:var(--sp-9); justify-content:space-between; align-items:center; }
 .mshield-banner.ms-degraded > div { flex:1 1 auto; }
 .mshield-banner.ms-degraded .mshield-btn { flex:none; }
 
 /* ---------- Test Connection ---------- */
 .mshield-app .mshield-test-result {
-    display:inline-block; margin-left:10px; font-size:12.5px; line-height:1.5; color:var(--fg-2);
+    display:inline-block; margin-left:var(--sp-5); font-size:var(--text-md); line-height:1.5; color:var(--fg-2);
 }
 .mshield-app .mshield-test-result.is-ok  { color:var(--ink-ok); }
 .mshield-app .mshield-test-result.is-bad { color:var(--ink-danger); }
@@ -447,11 +538,11 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 /* The progress rail. A row of labelled dots joined by a line, which fills in
    behind the steps already passed. */
 .mshield-setup-rail {
-    display:flex; align-items:flex-start; gap:0; margin:0 0 18px; padding:0;
+    display:flex; align-items:flex-start; gap:0; margin:0 0 var(--sp-9); padding:0;
 }
 .mshield-setup-rail .ms-rail-step {
     flex:1 1 0; display:flex; flex-direction:column; align-items:center; gap:7px;
-    position:relative; font-size:12px; color:var(--fg-3); text-align:center; min-width:0;
+    position:relative; font-size:var(--text-base); color:var(--fg-3); text-align:center; min-width:0;
 }
 /* The joining line, drawn behind each dot from the previous one. */
 .mshield-setup-rail .ms-rail-step::before {
@@ -463,7 +554,7 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-setup-rail .ms-rail-step.is-now::before { background:var(--brand); }
 
 .mshield-setup-rail .ms-rail-dot {
-    width:13px; height:13px; border-radius:50%; background:var(--surface);
+    width:13px; height:13px; border-radius:var(--radius-round); background:var(--surface);
     border:2px solid var(--line); position:relative; z-index:1; flex:none;
 }
 .mshield-setup-rail .is-done .ms-rail-dot { background:var(--brand); border-color:var(--brand); }
@@ -474,29 +565,34 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-setup-rail .is-now  .ms-rail-label { color:var(--brand); font-weight:650; }
 .mshield-setup-rail .ms-rail-label { line-height:1.3; }
 
-.mshield-app .mshield-setup-body { padding:26px 28px; }
+.mshield-app .mshield-setup-body { padding:var(--sp-12); }
 
 .mshield-app .mshield-setup-title {
-    font-size:22px; font-weight:700; line-height:1.25; margin:0 0 9px; padding:0;
+    font-size:var(--text-4xl); font-weight:700; line-height:1.25; margin:0 0 9px; padding:0;
 }
-.mshield-app .mshield-setup-lede { font-size:14px; color:var(--fg-2); line-height:1.6; margin:0 0 20px; }
+.mshield-app .mshield-setup-lede { font-size:var(--text-xl); color:var(--fg-2); line-height:1.6; margin:0 0 var(--sp-10); }
 
 /* The three numbered ideas on the first step. */
-.mshield-setup-steps { display:flex; flex-direction:column; gap:15px; margin-bottom:20px; }
+.mshield-setup-steps { display:flex; flex-direction:column; gap:15px; margin-bottom:var(--sp-10); }
 .mshield-setup-idea { display:flex; gap:13px; align-items:flex-start; }
 .mshield-setup-idea .ms-num {
-    flex:none; width:26px; height:26px; border-radius:50%; display:flex;
-    align-items:center; justify-content:center; font-size:13px; font-weight:700;
+    flex:none; width:26px; height:26px; border-radius:var(--radius-round); display:flex;
+    align-items:center; justify-content:center; font-size:var(--text-lg); font-weight:700;
     background:var(--brand-soft); color:var(--brand);
 }
-.mshield-setup-idea strong { display:block; font-size:14px; margin-bottom:3px; }
-.mshield-setup-idea p { margin:0; font-size:13px; color:var(--fg-2); line-height:1.55; }
+.mshield-setup-idea strong { display:block; font-size:var(--text-xl); margin-bottom:3px; }
+.mshield-setup-idea p { margin:0; font-size:var(--text-lg); color:var(--fg-2); line-height:1.55; }
 
-.mshield-setup-ladder { display:flex; flex-wrap:wrap; gap:7px; margin:0 0 20px; }
+.mshield-setup-ladder { display:flex; flex-wrap:wrap; gap:7px; margin:0 0 var(--sp-10); }
 
-.mshield-setup-blurbs { margin:13px 0 18px; }
+.mshield-setup-blurbs { margin:13px 0 var(--sp-9); }
+/* --text-base, not --text-xs: a hint was 11px, below WordPress admin's own
+   smallest text and below general legibility guidance whatever its contrast.
+   It stays distinct from .description through colour (--fg-3 against --fg-2)
+   and position, which is what the note by .description says carries the
+   difference anyway. */
 .mshield-app span.mshield-hint,
-.mshield-app p.mshield-hint { font-size:11px; color:var(--fg-3); }
+.mshield-app p.mshield-hint { font-size:var(--text-base); color:var(--fg-3); }
 .mshield-app span.mshield-hint { display:block; margin-top:5px; }
 /* An author display declaration beats the browser's own [hidden] rule, and
    the hint above is one. Without this, every element the views hide with the
@@ -510,22 +606,22 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-app .mshield-setup-summary .ms-where { text-align:right; }
 
 .mshield-setup-extras { margin:11px 0 0; padding:0; list-style:none; }
-.mshield-setup-extras li { margin:0 0 9px; font-size:13px; color:var(--fg-2); line-height:1.55; }
+.mshield-setup-extras li { margin:0 0 9px; font-size:var(--text-lg); color:var(--fg-2); line-height:1.55; }
 .mshield-setup-extras strong { color:var(--fg); }
 
 /* The footer. Back on the left, the commitment on the right, and the two ways
    out sitting quietly between them. */
 .mshield-setup-controls {
     display:flex; align-items:center; gap:11px; flex-wrap:wrap;
-    margin-top:24px; padding-top:18px; border-top:1px solid var(--line-2);
+    margin-top:var(--sp-11); padding-top:var(--sp-9); border-top:1px solid var(--line-2);
 }
 .mshield-setup-controls .mshield-spacer { flex:1 1 auto; }
-.mshield-setup-bail { font-size:12.5px; color:var(--fg-3); text-decoration:none; }
+.mshield-setup-bail { font-size:var(--text-md); color:var(--fg-3); text-decoration:none; }
 .mshield-setup-bail:hover { color:var(--ink-danger); }
 
 @media screen and (max-width:782px) {
     .mshield-setup-rail .ms-rail-label { display:none; }
-    .mshield-app .mshield-setup-body { padding:20px 17px; }
+    .mshield-app .mshield-setup-body { padding:var(--sp-10) 17px; }
 }
 
 /* ---------- Drawer ---------- */
@@ -533,39 +629,39 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-drawer {
     position:absolute; top:0; right:0; bottom:0; width:440px; max-width:92vw; background:var(--surface);
     border-left:1px solid var(--line); box-shadow:var(--shadow-lg); display:flex; flex-direction:column;
-    animation:ms-drawer .28s cubic-bezier(.22,1,.36,1);
+    animation:ms-drawer var(--dur-enter) var(--ease-out);
 }
-.mshield-drawer-head { display:flex; align-items:center; gap:12px; padding:16px 20px; border-bottom:1px solid var(--line-2); }
-.mshield-drawer-body { flex:1; overflow:auto; padding:18px 20px; display:flex; flex-direction:column; gap:16px; }
-.mshield-drawer-foot { display:flex; gap:8px; padding:14px 20px; border-top:1px solid var(--line-2); }
-.mshield-kv { display:grid; grid-template-columns:104px 1fr; gap:9px 14px; font-size:13px; }
+.mshield-drawer-head { display:flex; align-items:center; gap:var(--sp-6); padding:var(--sp-8) var(--sp-10); border-bottom:1px solid var(--line-2); }
+.mshield-drawer-body { flex:1; overflow:auto; padding:var(--sp-9) var(--sp-10); display:flex; flex-direction:column; gap:var(--sp-8); }
+.mshield-drawer-foot { display:flex; gap:var(--sp-4); padding:var(--sp-7) var(--sp-10); border-top:1px solid var(--line-2); }
+.mshield-kv { display:grid; grid-template-columns:104px 1fr; gap:9px var(--sp-7); font-size:var(--text-lg); }
 .mshield-kv .k { color:var(--fg-2); }
-.mshield-eyebrow { font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--fg-3); margin-bottom:8px; }
-.mshield-raw { margin:0; padding:12px; border-radius:9px; background:var(--surface-2); border:1px solid var(--line); font-family:var(--mono); font-size:11.5px; line-height:1.65; color:var(--fg-2); overflow:auto; white-space:pre-wrap; word-break:break-word; }
-.mshield-hidden { display:none; }
+.mshield-eyebrow { font-size:var(--text-xs); font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--fg-3); margin-bottom:var(--sp-4); }
+.mshield-raw { margin:0; padding:var(--sp-6); border-radius:var(--radius-lg); background:var(--surface-2); border:1px solid var(--line); font-family:var(--mono); font-size:var(--text-sm); line-height:1.65; color:var(--fg-2); overflow:auto; white-space:pre-wrap; word-break:break-word; }
 
 /* ================================================================
  * Overrides so the existing settings views inherit the new look.
  * ============================================================== */
-.mshield-app .mshield-section {
-    background:var(--surface); border:1px solid var(--line); border-radius:12px;
-    padding:18px 20px; margin-bottom:18px; box-shadow:var(--shadow); color:var(--fg);
-}
-.mshield-app .mshield-section h2 { margin-top:0; font-size:16px; font-weight:650; color:var(--fg); }
+/* The only thing a section adds to a card. */
+.mshield-app .mshield-section { margin-bottom:var(--sp-9); }
+/* A section's h2 carries the card title's type. It keeps its own rule rather
+   than joining .mshield-card-title's: that one also sets a bottom margin, and
+   an h2 here relies on the browser's. Same size, same weight, one place each. */
+.mshield-app .mshield-section h2 { margin-top:0; font-size:var(--text-3xl); font-weight:650; color:var(--fg); }
 /* Helper text: one sentence under a control or a card title. Hints (11px)
    are for footnotes. */
 .mshield-app .description,
-.mshield-app p.description { font-size:12px; color:var(--fg-2); }
+.mshield-app p.description { font-size:var(--text-base); color:var(--fg-2); }
 .mshield-app .mshield-card > p.description,
-.mshield-app .mshield-card > form > p.description { margin:0 0 12px; }
+.mshield-app .mshield-card > form > p.description { margin:0 0 var(--sp-6); }
 /* One empty state: a sentence where the content would have been. */
-.mshield-app .mshield-empty { margin:0; padding:4px 0; font-size:13px; color:var(--fg-2); }
+.mshield-app .mshield-empty { margin:0; padding:var(--sp-2) 0; font-size:var(--text-lg); color:var(--fg-2); }
 /* The Settings API save button, dressed as the app's primary button. */
 
 .mshield-app .mshield-table { width:100%; border-collapse:collapse; }
-.mshield-app .mshield-table th, .mshield-app .mshield-table td { padding:10px 12px; text-align:left; border-bottom:1px solid var(--line-2); color:var(--fg); }
+.mshield-app .mshield-table th, .mshield-app .mshield-table td { padding:var(--sp-5) var(--sp-6); text-align:left; border-bottom:1px solid var(--line-2); color:var(--fg); }
 .mshield-app .mshield-table th { background:var(--surface-2); font-weight:600; color:var(--fg-2); }
-.mshield-app .mshield-table code { background:var(--surface-2); border-radius:4px; padding:2px 6px; font-family:var(--mono); }
+.mshield-app .mshield-table code { background:var(--surface-2); border-radius:var(--radius-sm); padding:var(--sp-1) var(--sp-3); font-family:var(--mono); }
 
 /* Enable checkboxes in settings views become toggle switches.
  *
@@ -580,29 +676,29 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-app .form-table input[type="checkbox"],
 .mshield-app .mshield-table input[type="checkbox"] {
     appearance:none !important; -webkit-appearance:none !important;
-    width:42px !important; height:24px !important; min-width:42px; border-radius:20px !important;
+    width:42px !important; height:24px !important; min-width:42px; border-radius:var(--radius-pill) !important;
     background:var(--fg-3) !important; position:relative; cursor:pointer; border:0 !important;
-    margin:0 6px 0 0; box-shadow:none !important; vertical-align:middle; flex:none;
+    margin:0 var(--sp-3) 0 0; box-shadow:none !important; vertical-align:middle; flex:none;
 }
 .mshield-app .form-table input[type="checkbox"]::before,
 .mshield-app .mshield-table input[type="checkbox"]::before {
-    content:"" !important; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%;
-    background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.28); transition:left .16s ease; margin:0;
+    content:"" !important; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:var(--radius-round);
+    background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.28); transition:left var(--dur-base) ease; margin:0;
     color:transparent;
 }
 .mshield-app .form-table input[type="checkbox"]:checked,
 .mshield-app .mshield-table input[type="checkbox"]:checked { background:var(--ok) !important; }
 .mshield-app .form-table input[type="checkbox"]:checked::before,
 .mshield-app .mshield-table input[type="checkbox"]:checked::before { left:21px; }
-.mshield-app .form-table label { display:inline-flex; align-items:center; gap:2px; }
+.mshield-app .form-table label { display:inline-flex; align-items:center; gap:var(--sp-1); }
 .mshield-app .mshield-table .mshield-sig-field.is-toggle { align-items:center; }
 
 /* Radio-bubble groups (segmented choices). */
-.mshield-radios { display:flex; flex-wrap:wrap; gap:8px; }
+.mshield-radios { display:flex; flex-wrap:wrap; gap:var(--sp-4); }
 .mshield-radio {
-    position:relative; display:inline-flex; align-items:center; gap:6px; padding:7px 14px; border-radius:999px;
+    position:relative; display:inline-flex; align-items:center; gap:var(--sp-3); padding:7px var(--sp-7); border-radius:var(--radius-pill);
     border:1px solid var(--line); background:var(--surface); color:var(--fg-2); cursor:pointer;
-    font-size:13px; font-weight:600; user-select:none; line-height:1.2;
+    font-size:var(--text-lg); font-weight:600; user-select:none; line-height:1.2;
 }
 .mshield-radio input[type="radio"] {
     position:absolute !important; opacity:0 !important; width:1px !important; height:1px !important;
@@ -624,7 +720,7 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-app input[type="password"],
 .mshield-app textarea,
 .mshield-app select {
-    border-radius:8px; border:1px solid var(--line); background:var(--surface); color:var(--fg);
+    border-radius:var(--radius-md); border:1px solid var(--line); background:var(--surface); color:var(--fg);
 }
 .mshield-app input[type="text"]:focus,
 .mshield-app input[type="number"]:focus,
@@ -633,20 +729,20 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-app select:focus { border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft); }
 
 .mshield-app .button {
-    border-radius:7px; border:1px solid var(--line); background:var(--surface); color:var(--fg);
-    box-shadow:var(--shadow); height:auto; padding:6px 13px;
+    border-radius:var(--radius-md); border:1px solid var(--line); background:var(--surface); color:var(--fg);
+    box-shadow:var(--shadow); height:auto; padding:var(--sp-3) 13px;
 }
 .mshield-app .button-primary { border-color:transparent; background:var(--brand); color:var(--on-brand); text-shadow:none; }
 .mshield-app .button-primary:hover { filter:brightness(1.08); background:var(--brand); }
 .mshield-app .button:hover { background:var(--surface-2); color:var(--fg); border-color:var(--line); }
 .mshield-app .button-primary:hover { color:var(--on-brand); }
-.mshield-app .button.button-small { padding:4px 10px; font-size:12px; }
+.mshield-app .button.button-small { padding:var(--sp-2) var(--sp-5); font-size:var(--text-base); }
 
 /* WordPress notices inside the app keep their own colors but round off. */
-.mshield-app .notice, .mshield-app div.error, .mshield-app div.updated { border-radius:8px; }
+.mshield-app .notice, .mshield-app div.error, .mshield-app div.updated { border-radius:var(--radius-md); }
 
 @media screen and (max-width:782px) {
-    .mshield-app { margin:12px 0 40px; }
+    .mshield-app { margin:var(--sp-6) 0 var(--sp-13); }
     .mshield-drawer { width:100%; }
     /* Below the WP admin mobile breakpoint a single row leaves each card too
        narrow to read, so let the nav wrap again. */
@@ -657,15 +753,15 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
 .mshield-app .mshield-table .mshield-sig-name { font-weight:650; color:var(--fg); }
 .mshield-app .mshield-table .mshield-sig-key {
-    font-family:var(--mono); font-size:11px; color:var(--fg-3);
+    font-family:var(--mono); font-size:var(--text-xs); color:var(--fg-3);
     background:transparent; padding:0;
 }
 
 /* Per-signal configuration, on the signal's own row. */
-.mshield-app .mshield-sig-config { display:flex; flex-wrap:wrap; gap:8px; margin-top:7px; }
+.mshield-app .mshield-sig-config { display:flex; flex-wrap:wrap; gap:var(--sp-4); margin-top:7px; }
 .mshield-app .mshield-sig-field {
-    display:inline-flex; align-items:center; gap:6px;
-    font-size:12px; color:var(--fg-2); min-width:0;
+    display:inline-flex; align-items:center; gap:var(--sp-3);
+    font-size:var(--text-base); color:var(--fg-2); min-width:0;
 }
 .mshield-app .mshield-sig-field input[type="number"] { width:82px; }
 .mshield-app .mshield-sig-field input[type="text"],
@@ -675,8 +771,8 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    takes the whole line rather than sharing one. */
 .mshield-app .mshield-sig-field.is-toggle { flex-basis:100%; }
 .mshield-app .mshield-sig-field.is-radios { flex-basis:100%; align-items:flex-start; }
-.mshield-app .mshield-sig-field.is-radios .mshield-radios { gap:6px; }
-.mshield-app .mshield-sig-field.is-radios .mshield-radio { padding:5px 11px; font-size:12px; }
+.mshield-app .mshield-sig-field.is-radios .mshield-radios { gap:var(--sp-3); }
+.mshield-app .mshield-sig-field.is-radios .mshield-radio { padding:5px 11px; font-size:var(--text-base); }
 
 /* A field that takes the whole row: credentials are long and are pasted whole,
    so a 190px box shared with its neighbour shows almost none of one. */
@@ -687,26 +783,78 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
 /* An action inside a signal's config block -- Test Connection under Smarty.
    Full width and its own line, so it is not mistaken for another field. */
-.mshield-app .mshield-sig-action { flex-basis:100%; margin-top:2px; }
-.mshield-app .mshield-sig-action p { margin:0 0 4px; }
-.mshield-app .mshield-sig-action .description { font-size:12px; color:var(--fg-3); margin:0; }
+.mshield-app .mshield-sig-action { flex-basis:100%; margin-top:var(--sp-1); }
+
+/* The tile's footer: which supported plugin, and whether it is there.
+   A pill per plugin rather than a line of gateway IDs -- the ID is an
+   implementation detail and read as clutter; the plugin name is what a
+   merchant recognises, and the pill answers what they came to find out.
+   The pill leads so the column of green and grey scans down the grid. */
+.mshield-app .mshield-supcard .ms-plugins {
+    display:flex; flex-direction:column; gap:var(--sp-3);
+    width:100%; padding-top:var(--sp-4); border-top:1px solid var(--line-2);
+}
+.mshield-app .mshield-supcard .ms-plugin {
+    display:flex; align-items:center; gap:var(--sp-4); min-width:0;
+}
+/* A fixed width so the names start on one edge down the tile, instead of
+   stepping in and out behind pills of two different lengths. */
+.mshield-app .mshield-supcard .ms-plugin .mshield-pill {
+    flex:none; min-width:106px; justify-content:flex-start;
+}
+.mshield-app .mshield-supcard .ms-plugin-name {
+    font-size:var(--text-md); color:var(--fg); line-height:1.4; min-width:0;
+}
+/* Only shown when a processor has plugins we are not reading from. */
+.mshield-app .mshield-supcard .ms-others {
+    display:flex; align-items:center; gap:var(--sp-2); width:100%;
+    font-size:var(--text-base); color:var(--ink-warn); font-weight:600;
+}
+/* The caveat some processors carry sits at the foot of the tile, so a long
+   one does not push the plugin rows out of line with the tile beside it. */
+.mshield-app .mshield-supcard > .mshield-hint { margin-top:auto; padding-top:var(--sp-2); }
+
+/* The notification list: a table inside a form-table cell, so it needs its own
+   breathing room and must not inherit the toggle restyling .mshield-table does
+   to checkboxes elsewhere. */
+.mshield-app .mshield-notify-table { margin:var(--sp-5) 0 var(--sp-5); }
+.mshield-app .mshield-notify-table td { vertical-align:top; }
+.mshield-app .mshield-notify-table .mshield-sig-name { display:inline-block; margin-right:var(--sp-3); }
+.mshield-app .mshield-notify-table .mshield-hint { display:block; margin-top:var(--sp-2); max-width:52ch; }
+.mshield-app .mshield-notify-table .mshield-input { width:100%; box-sizing:border-box; }
+
+/* A signal that explains itself. Used where a setting hands a decision to a
+   calculation: the note says how the figure is arrived at, and the readouts
+   beside it say what it currently is. Prose, so it reads at body size rather
+   than hint size. */
+.mshield-app .mshield-sig-note {
+    flex-basis:100%; margin-top:var(--sp-5); padding:var(--sp-6) var(--sp-7);
+    background:var(--surface-2); border:1px solid var(--line); border-radius:var(--radius-lg);
+}
+.mshield-app .mshield-sig-note > p {
+    margin:0 0 var(--sp-5); font-size:var(--text-md); line-height:1.55; color:var(--fg-2);
+}
+.mshield-app .mshield-sig-note .mshield-kv { row-gap:var(--sp-3); }
+.mshield-app .mshield-sig-note .mshield-hint { display:inline; margin-left:var(--sp-3); }
+.mshield-app .mshield-sig-action p { margin:0 0 var(--sp-2); }
+.mshield-app .mshield-sig-action .description { font-size:var(--text-base); color:var(--fg-3); margin:0; }
 
 /* The "?" that explains what a signal means. Hover is not enough: it has to
    answer the keyboard too, or the explanation is unreachable without a mouse. */
 .mshield-app .mshield-tip {
     display:inline-flex; align-items:center; justify-content:center;
-    width:15px; height:15px; margin-left:5px; border-radius:50%;
+    width:15px; height:15px; margin-left:5px; border-radius:var(--radius-round);
     background:var(--surface-2); border:1px solid var(--line);
-    color:var(--fg-3); font-size:10px; font-weight:700; cursor:help;
+    color:var(--fg-3); font-size:var(--text-2xs); font-weight:700; cursor:help;
     position:relative; vertical-align:middle;
 }
 .mshield-app .mshield-tip::after {
     content:attr(data-tip); position:absolute; left:50%; bottom:calc(100% + 7px);
-    transform:translateX(-50%); width:250px; padding:8px 10px; border-radius:7px;
-    background:var(--fg); color:var(--bg); font-size:11.5px; font-weight:500;
+    transform:translateX(-50%); width:250px; padding:var(--sp-4) var(--sp-5); border-radius:var(--radius-md);
+    background:var(--fg); color:var(--bg); font-size:var(--text-sm); font-weight:500;
     line-height:1.45; text-align:left; white-space:normal;
     box-shadow:var(--shadow-lg); opacity:0; visibility:hidden; z-index:20;
-    transition:opacity .12s ease;
+    transition:opacity var(--dur-fast) ease;
 }
 .mshield-app .mshield-tip:hover::after,
 .mshield-tip:focus-visible::after { opacity:1; visibility:visible; }
@@ -714,25 +862,31 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
 /* ---------- The trust scale ---------- */
 
-.mshield-scale { display:flex; gap:8px; margin:14px 0 4px; flex-wrap:wrap; }
+.mshield-scale { display:flex; gap:var(--sp-4); margin:var(--sp-7) 0 var(--sp-2); flex-wrap:wrap; }
 .mshield-scale > span {
     flex:1 1 0; min-width:118px; box-sizing:border-box;
-    padding:11px 12px 12px; border-radius:9px;
-    background:var(--surface); border:1px solid var(--line); border-top:3px solid var(--line);
+    padding:11px var(--sp-6) var(--sp-6); border-radius:var(--radius-lg);
+    background:var(--surface); border:1px solid var(--line);
+    /* The severity cap is an INSET SHADOW, not a thick border-top.
+       A 3px border against a 10px radius mitres into the corner and leaves a
+       visible wedge where the thick edge meets the thin one. An inset shadow
+       follows the radius exactly, so the cap curves with the card. */
+    box-shadow:inset 0 3px 0 var(--scale-accent, var(--line));
     text-align:center;
 }
 .mshield-scale .ms-range {
     display:block; font-family:var(--mono);
-    font-size:11px; color:var(--fg-3); margin-top:5px;
+    font-size:var(--text-xs); color:var(--fg-3); margin-top:var(--sp-3);
 }
-.mshield-scale .ms-name { display:block; font-size:12.5px; font-weight:650; margin-top:3px; }
+.mshield-scale .ms-name { display:block; font-size:var(--text-md); font-weight:650; margin-top:var(--sp-2); }
 
-.mshield-scale .s-banned   { border-top-color:var(--ink-danger); }
-.mshield-scale .s-rejected { border-top-color:var(--ink-danger); }
-.mshield-scale .s-high     { border-top-color:var(--ink-orange); }
-.mshield-scale .s-elevated { border-top-color:var(--ink-warn); }
-.mshield-scale .s-low      { border-top-color:var(--ink-lime); }
-.mshield-scale .s-trusted  { border-top-color:var(--ink-ok); }
+/* Marks, not text -- see the --lime/--orange note in the token block. */
+.mshield-scale .s-banned   { --scale-accent:var(--danger); }
+.mshield-scale .s-rejected { --scale-accent:var(--danger); }
+.mshield-scale .s-high     { --scale-accent:var(--orange); }
+.mshield-scale .s-elevated { --scale-accent:var(--warn); }
+.mshield-scale .s-low      { --scale-accent:var(--lime); }
+.mshield-scale .s-trusted  { --scale-accent:var(--ok); }
 
 /* ---------- The trust dial ---------- */
 
@@ -749,6 +903,8 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    it sits inside. A colour on the SVG itself would beat the ramp on its
    ancestor and grey out every state. */
 .mshield-gauge .value-text { fill:currentColor; font-weight:700; }
+/* 8 SVG user units inside a viewBox, not 8 pixels: it scales with the dial.
+   Not a member of the type scale. */
 .mshield-gauge .label-text { fill:var(--fg-3); font-size:8px; }
 
 /* ---------- The severity ramp ---------- */
@@ -782,7 +938,7 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
    The colours come from the level ramp above rather than being restated, so a
    pill can never disagree with the rating shown everywhere else. */
-.mshield-level-pills { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+.mshield-level-pills { display:flex; flex-wrap:wrap; gap:var(--sp-4); margin-bottom:var(--sp-5); }
 
 /* The checkbox is off-screen, not display:none: a display:none input takes
    no keyboard focus, so the pills were reachable by pointer only. Same pattern
@@ -802,20 +958,20 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 }
 
 .mshield-app .mshield-level-pill span {
-    display:inline-flex; align-items:center; gap:6px;
-    font-size:12.5px; font-weight:600; line-height:1;
-    padding:7px 14px; border-radius:20px; white-space:nowrap;
+    display:inline-flex; align-items:center; gap:var(--sp-3);
+    font-size:var(--text-md); font-weight:600; line-height:1;
+    padding:7px var(--sp-7); border-radius:var(--radius-pill); white-space:nowrap;
     background:var(--surface-2); color:var(--fg-3);
     border:1px solid var(--line);
-    transition:background .13s ease, color .13s ease, border-color .13s ease;
+    transition:background var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 
 /* The dot is the state, so the pill does not rely on colour alone: empty ring
    when off, filled when on. */
 .mshield-app .mshield-level-pill span::before {
-    content:''; width:7px; height:7px; border-radius:50%;
+    content:''; width:7px; height:7px; border-radius:var(--radius-round);
     border:1.5px solid currentColor; background:transparent;
-    transition:background .13s ease;
+    transition:background var(--dur-fast) ease;
 }
 
 .mshield-app .mshield-level-pill input:checked + span {
@@ -841,18 +997,24 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
 /* ---------- Supported processors ---------- */
 
+/* 320px, not 170px.
+   The tile used to hold a logo, a name, a pill and one capability line, and
+   six of them fitted across the page. It now also lists the plugins behind
+   each processor, and at 190px wide every one of those names broke across
+   three lines. Three columns on a full-width screen, two on a tablet, one on
+   a phone -- auto-fit does the rest. */
 .mshield-supported {
-    display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr));
-    gap:10px; margin:14px 0 4px;
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr));
+    gap:var(--sp-5); margin:var(--sp-7) 0 var(--sp-2);
 }
 .mshield-app .mshield-supcard {
-    display:flex; flex-direction:column; align-items:flex-start; gap:7px;
-    padding:13px; border-radius:9px;
+    display:flex; flex-direction:column; align-items:flex-start; gap:var(--sp-4);
+    padding:var(--sp-8); border-radius:var(--radius-lg);
     background:var(--surface); border:1px solid var(--line); color:var(--fg-2);
 }
 .mshield-app .mshield-supcard.is-active { border-color:var(--brand); color:var(--brand); }
-.mshield-app .mshield-supcard .ms-name { font-size:13px; font-weight:650; color:var(--fg); }
-.mshield-app .mshield-supcard .ms-caps { font-size:11.5px; color:var(--fg-3); }
+.mshield-app .mshield-supcard .ms-name { font-size:var(--text-lg); font-weight:650; color:var(--fg); }
+.mshield-app .mshield-supcard .ms-caps { font-size:var(--text-sm); color:var(--fg-3); }
 
 /* The brand marks. authorize.svg is the only one with no width or height on its
    root element, so it has no intrinsic size -- sizing the image with auto
@@ -861,7 +1023,7 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    and object-fit does the scaling, which works whatever the file declares. */
 .mshield-app .mshield-supcard .ms-logo {
     display:block; width:118px; height:34px; padding:5px 9px;
-    border-radius:7px; background:#fff; box-sizing:border-box;
+    border-radius:var(--radius-md); background:#fff; box-sizing:border-box;
 }
 .mshield-app .mshield-supcard .ms-logo img {
     width:100%; height:100%; display:block;
@@ -872,14 +1034,14 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 /* A coloured bubble between two arrows, in place of a select, so the chosen
    level carries the same colour it has on the trust dials above. */
 .mshield-app .mshield-stepper {
-    display:flex; align-items:center; gap:2px;
-    background:var(--surface-2); border:1px solid var(--line); border-radius:999px;
-    padding:2px; width:100%; box-sizing:border-box;
+    display:flex; align-items:center; gap:var(--sp-1);
+    background:var(--surface-2); border:1px solid var(--line); border-radius:var(--radius-pill);
+    padding:var(--sp-1); width:100%; box-sizing:border-box;
 }
 .mshield-app .mshield-stepper .ms-step {
     display:inline-flex; align-items:center; justify-content:center; flex:none;
     width:22px; height:22px; padding:0; margin:0;
-    border:0; border-radius:50%; background:transparent; cursor:pointer;
+    border:0; border-radius:var(--radius-round); background:transparent; cursor:pointer;
     color:var(--fg-3); line-height:0;
 }
 .mshield-app .mshield-stepper .ms-step:hover:not(:disabled) { background:var(--surface); color:var(--fg); }
@@ -889,7 +1051,7 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
 .mshield-app .mshield-stepper .ms-value {
     flex:1 1 auto; min-width:0; text-align:center;
-    padding:2px 4px; font-size:11.5px; font-weight:650; line-height:1.35;
+    padding:var(--sp-1) var(--sp-2); font-size:var(--text-sm); font-weight:650; line-height:1.35;
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 /* "Scoring only" is the absence of a forced level, so it stays neutral -- the
@@ -917,31 +1079,31 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
     max-width:none;
     margin:0;
     background:none;
-    font-size:12.5px; line-height:1.5;
+    font-size:var(--text-md); line-height:1.5;
 }
 
 /* The badge, always first. */
-.mshield-orderbox .ms-badge { text-align:center; padding:2px 0 10px; }
+.mshield-orderbox .ms-badge { text-align:center; padding:var(--sp-1) 0 var(--sp-5); }
 /* Centred: the gauge is narrower than the metabox, so without the auto margins
    it sits off to one side of a badge whose text is centred under it. */
-.mshield-orderbox .ms-badge .mshield-gauge { max-width:108px; margin:0 auto 6px; }
+.mshield-orderbox .ms-badge .mshield-gauge { max-width:108px; margin:0 auto var(--sp-3); }
 .mshield-orderbox .ms-badge .ms-level {
-    display:block; font-size:13px; font-weight:700; letter-spacing:.01em; color:currentColor;
+    display:block; font-size:var(--text-lg); font-weight:700; letter-spacing:.01em; color:currentColor;
 }
 .mshield-orderbox .ms-badge .mshield-hint { text-align:left; margin-top:7px; }
 
-.mshield-orderbox .ms-quiet { margin:0 0 10px; color:var(--fg-2); }
+.mshield-orderbox .ms-quiet { margin:0 0 var(--sp-5); color:var(--fg-2); }
 .mshield-orderbox .ms-eyebrow {
-    display:block; font-size:10.5px; font-weight:700; letter-spacing:.07em;
+    display:block; font-size:var(--text-2xs); font-weight:700; letter-spacing:.07em;
     text-transform:uppercase; color:var(--fg-3); margin-bottom:7px;
 }
 
 /* Why it scored what it scored. The cost sits hard right so the column of
    numbers reads down as the weighting it is. */
-.mshield-orderbox .ms-reasons { margin:0 0 12px; padding:0; list-style:none; }
+.mshield-orderbox .ms-reasons { margin:0 0 var(--sp-6); padding:0; list-style:none; }
 .mshield-orderbox .ms-reasons li {
-    display:flex; gap:8px; align-items:baseline; justify-content:space-between;
-    padding:6px 0; margin:0; border-bottom:1px solid var(--line-2);
+    display:flex; gap:var(--sp-4); align-items:baseline; justify-content:space-between;
+    padding:var(--sp-3) 0; margin:0; border-bottom:1px solid var(--line-2);
 }
 .mshield-orderbox .ms-reasons li:last-child { border-bottom:0; }
 /* The row is a two-column flex, so the sentence and its link share one column.
@@ -950,11 +1112,11 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-orderbox .ms-reasons .ms-why { color:var(--fg-2); display:block; }
 .mshield-orderbox .ms-reasons .ms-cost {
     flex:none; font-family:var(--mono);
-    font-size:11.5px; font-weight:600; color:var(--fg-3);
+    font-size:var(--text-sm); font-weight:600; color:var(--fg-3);
 }
 .mshield-orderbox .ms-reasons .ms-tune {
     display:inline-block; margin-top:3px;
-    font-size:11.5px; color:var(--fg-3); text-decoration:none;
+    font-size:var(--text-sm); color:var(--fg-3); text-decoration:none;
     border-bottom:1px solid var(--line);
 }
 .mshield-orderbox .ms-reasons .ms-tune:hover,
@@ -967,31 +1129,28 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-app tr.is-flash > td,
 .mshield-app tr.is-flash > th {
     background:var(--brand-soft);
-    animation:mshield-flash 2.6s ease-out 1;
+    animation:mshield-flash var(--dur-flash) ease-out 1;
 }
 @keyframes mshield-flash {
     0%, 55% { background:var(--brand-soft); }
     100%    { background:transparent; }
 }
-@media ( prefers-reduced-motion: reduce ) {
-    .mshield-app tr.is-flash > td,
-    .mshield-app tr.is-flash > th { animation:none; }
-}
-
 /* The refusal messages a customer actually reads, shown on the Blocking tab so
    a merchant can see what their note gets appended to. */
-.mshield-app .mshield-examples { margin:8px 0 14px; padding:0; list-style:none; }
+.mshield-app .mshield-examples { margin:var(--sp-4) 0 var(--sp-7); padding:0; list-style:none; }
 .mshield-app .mshield-examples li {
-    position:relative; padding:7px 11px 7px 26px; margin:0 0 5px;
-    background:var(--surface-2); border:1px solid var(--line-2); border-radius:6px;
-    color:var(--fg-2); font-size:12.5px; line-height:1.5;
+    /* The 26px left padding clears the quote glyph positioned over it. */
+    position:relative; padding:7px 11px 7px 26px; margin:0 0 var(--sp-3);
+    background:var(--surface-2); border:1px solid var(--line-2); border-radius:var(--radius-sm);
+    color:var(--fg-2); font-size:var(--text-md); line-height:1.5;
 }
 .mshield-app .mshield-examples li:before {
     content:'\201C'; position:absolute; left:9px; top:6px;
+    /* A quote glyph sized to its own box, not body copy. Stays a literal. */
     color:var(--fg-3); font-size:16px; line-height:1.2;
 }
 
-.mshield-orderbox .ms-buttons { display:flex; gap:8px; margin:12px 0 0; }
+.mshield-orderbox .ms-buttons { display:flex; gap:var(--sp-4); margin:var(--sp-6) 0 0; }
 .mshield-orderbox .ms-buttons .button { flex:1; justify-content:center; text-align:center; }
 .mshield-orderbox .ms-aitoggle {
     display:flex; gap:7px; align-items:center; margin-top:9px; color:var(--fg-2);
@@ -999,18 +1158,18 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
 .mshield-orderbox .ms-verdict,
 .mshield-orderbox .ms-decide {
-    margin-top:14px; padding-top:13px; border-top:1px solid var(--line);
+    margin-top:var(--sp-7); padding-top:13px; border-top:1px solid var(--line);
 }
 
 /* Fraud / Clean. Two halves of one control rather than two buttons, so it reads
    as a state that is currently one thing and could be the other -- which is
    exactly what it is, since either can be chosen again at any time. */
 .mshield-orderbox .ms-verdict-pair {
-    display:flex; gap:2px; border:1px solid var(--line); border-radius:8px; overflow:hidden;
+    display:flex; gap:var(--sp-1); border:1px solid var(--line); border-radius:var(--radius-md); overflow:hidden;
 }
 .mshield-orderbox .ms-choice {
-    flex:1; padding:7px 4px; text-align:center; text-decoration:none;
-    font-size:12px; font-weight:650; color:var(--fg-2); background:var(--surface-2);
+    flex:1; padding:7px var(--sp-2); text-align:center; text-decoration:none;
+    font-size:var(--text-base); font-weight:650; color:var(--fg-2); background:var(--surface-2);
 }
 .mshield-orderbox .ms-choice:hover { background:var(--line-2); color:var(--fg); }
 .mshield-orderbox .ms-choice.is-clean.is-on { background:rgba(0,163,42,.13); color:var(--ink-ok); }
@@ -1018,7 +1177,7 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
 /* What happened to the customer's money -- the merchant's first question on a
    held order, so it is stated before the buttons rather than under them. */
-.mshield-orderbox .ms-money { margin:0 0 4px; font-weight:600; color:var(--fg); }
+.mshield-orderbox .ms-money { margin:0 0 var(--sp-2); font-weight:600; color:var(--fg); }
 .mshield-orderbox .ms-buttons .button.ms-block { color:var(--ink-danger); }
 
 /* ---------- Rating column on the orders list ----------
@@ -1027,18 +1186,18 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    itself inside the cell. The colour comes from the s-* ramp on this same
    element, shared with the trust dials and the steppers. */
 .mshield-rating {
-    display:inline-flex; align-items:baseline; gap:6px; white-space:nowrap;
+    display:inline-flex; align-items:baseline; gap:var(--sp-3); white-space:nowrap;
 }
 .mshield-rating .ms-score {
     font-family:var(--mono);
-    font-size:14px; font-weight:700; color:currentColor; line-height:1;
+    font-size:var(--text-xl); font-weight:700; color:currentColor; line-height:1;
 }
-.mshield-rating .ms-name { font-size:11.5px; font-weight:600; color:currentColor; opacity:.9; }
-.mshield-rating .ms-none { font-size:12px; color:var(--fg-3); }
+.mshield-rating .ms-name { font-size:var(--text-sm); font-weight:600; color:currentColor; opacity:.9; }
+.mshield-rating .ms-none { font-size:var(--text-base); color:var(--fg-3); }
 /* A rating worked out after the fact could not replay the bot, timing or device
    layers. The asterisk is the column's only room to say so; the cell's title
    attribute carries the sentence. */
-.mshield-rating .ms-partial { font-size:12px; color:var(--fg-3); font-weight:700; }
+.mshield-rating .ms-partial { font-size:var(--text-base); color:var(--fg-3); font-weight:700; }
 
 /* WooCommerce sizes its own order columns and leaves ours to fend for itself;
    without this the label wraps to two lines on a narrow screen. */
@@ -1052,14 +1211,14 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-queuerow {
     display:grid;
     grid-template-columns:84px 116px 168px 132px minmax(170px,1fr) 92px 96px 218px;
-    align-items:center; gap:12px; min-width:1060px;
-    padding:12px 16px; border-bottom:1px solid var(--line-2); font-size:13px;
+    align-items:center; gap:var(--sp-6); min-width:1060px;
+    padding:var(--sp-6) var(--sp-8); border-bottom:1px solid var(--line-2); font-size:var(--text-lg);
 }
 .mshield-queuerow > * { min-width:0; }
 .mshield-queuerow > span { overflow-wrap:anywhere; }
 .mshield-queuerow:hover { background:var(--surface-2); }
 .mshield-queuerow.is-head {
-    padding:10px 16px; border-bottom:1px solid var(--line); font-size:11px; font-weight:700;
+    padding:var(--sp-5) var(--sp-8); border-bottom:1px solid var(--line); font-size:var(--text-xs); font-weight:700;
     letter-spacing:.07em; text-transform:uppercase; color:var(--fg-3); background:var(--surface);
 }
 /* The head row must not take the hover tint — it is not a row you can act on. */
@@ -1070,17 +1229,17 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-queuerow .ms-name + .mshield-hint { margin-top:1px; }
 .mshield-queuerow .ms-money { color:var(--fg-2); }
 .mshield-queuerow .ms-total { font-family:var(--mono); font-weight:600; }
-.mshield-queuerow .ms-age { color:var(--fg-3); font-size:12.5px; }
+.mshield-queuerow .ms-age { color:var(--fg-3); font-size:var(--text-md); }
 
 /* Right-aligned so the buttons line up down the page however many a row has —
    a card-flagged order that is already paid gets Review alone. */
-.mshield-queuerow .ms-rowactions { display:flex; gap:6px; justify-content:flex-end; flex-wrap:nowrap; }
+.mshield-queuerow .ms-rowactions { display:flex; gap:var(--sp-3); justify-content:flex-end; flex-wrap:nowrap; }
 .mshield-queuerow .ms-rowactions .mshield-btn { white-space:nowrap; }
 .mshield-queuerow .ms-rowactions .ms-block { color:var(--ink-danger); }
 
 /* The back link that stands in for the tab cards on a screen reached from
    WooCommerce -> Orders rather than from the tab row. */
-.mshield-back { margin:0 0 18px; font-size:13px; font-weight:600; }
+.mshield-back { margin:0 0 var(--sp-9); font-size:var(--text-lg); font-weight:600; }
 .mshield-back a { text-decoration:none; color:var(--brand); }
 
 /* ---------- WordPress dashboard widget ----------
@@ -1090,25 +1249,25 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    to .mshield-dashwidget: the WP dashboard is a crowded screen belonging to
    other plugins, and a stray rule from this file landing on one of their
    widgets would be a bug nobody would think to look here for. */
-.mshield-dashwidget { display:flex; flex-direction:column; gap:14px; font-size:13px; }
+.mshield-dashwidget { display:flex; flex-direction:column; gap:var(--sp-7); font-size:var(--text-lg); }
 
 /* The stripe is the dashboard hero's left-hand side. It is a report here, not a
    control, so it carries no toggle and needs no room for one. */
-.mshield-dashwidget .mshield-hero { padding:13px 15px; gap:12px; box-shadow:none; }
+.mshield-dashwidget .mshield-hero { padding:13px 15px; gap:var(--sp-6); box-shadow:none; }
 .mshield-dashwidget .mshield-hero .ms-ico { width:34px; height:34px; }
-.mshield-dashwidget .mshield-hero-title { font-size:14px; }
-.mshield-dashwidget .mshield-hero-meta { font-size:12px; }
+.mshield-dashwidget .mshield-hero-title { font-size:var(--text-xl); }
+.mshield-dashwidget .mshield-hero-meta { font-size:var(--text-base); }
 
-.mshield-dashwidget .ms-charthead { display:flex; align-items:baseline; gap:10px; margin-bottom:7px; }
+.mshield-dashwidget .ms-charthead { display:flex; align-items:baseline; gap:var(--sp-5); margin-bottom:7px; }
 .mshield-dashwidget .ms-charthead .mshield-eyebrow { margin-bottom:0; }
-.mshield-dashwidget .mshield-legend { font-size:11.5px; gap:12px; margin-bottom:6px; }
+.mshield-dashwidget .mshield-legend { font-size:var(--text-sm); gap:var(--sp-6); margin-bottom:var(--sp-3); }
 /* Shorter than the settings screen's: a widget column is a third the width, and
    the chart keeps its 760-unit viewBox, so it scales rather than crops. */
 .mshield-dashwidget .mshield-chartbox { min-height:120px; }
 
 .mshield-dashwidget .ms-queue {
-    display:flex; align-items:center; gap:12px;
-    padding:11px 13px; border-radius:10px;
+    display:flex; align-items:center; gap:var(--sp-6);
+    padding:11px 13px; border-radius:var(--radius-lg);
     background:var(--surface-2); border:1px solid var(--line);
 }
 /* Amber only when there is something to do. A queue that is always shouting is
@@ -1116,19 +1275,19 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-dashwidget .ms-queue.has-work {
     background:rgba(219,166,23,.10); border-color:rgba(219,166,23,.30);
 }
-.mshield-dashwidget .ms-queue-count { font-size:13.5px; font-weight:650; }
+.mshield-dashwidget .ms-queue-count { font-size:var(--text-lgx); font-weight:650; }
 .mshield-dashwidget .ms-queue.has-work .ms-queue-count { color:var(--ink-warn); }
-.mshield-dashwidget .ms-queue .mshield-hint { margin-top:2px; }
+.mshield-dashwidget .ms-queue .mshield-hint { margin-top:var(--sp-1); }
 .mshield-dashwidget .ms-queue .mshield-btn { flex:none; }
 
 /* The checkout-is-closed warning inside the dashboard widget. Red rather than
    the widget's usual amber: amber is "there is work waiting", this is "nobody
    can buy anything". */
 .mshield-dashwidget .ms-conflict {
-    padding:11px 13px; border-radius:10px; line-height:1.5;
+    padding:11px 13px; border-radius:var(--radius-lg); line-height:1.5;
     background:rgba(214,54,56,.08); border:1px solid rgba(214,54,56,.30);
 }
-.mshield-dashwidget .ms-conflict strong { display:block; color:var(--ink-danger); margin-bottom:2px; }
+.mshield-dashwidget .ms-conflict strong { display:block; color:var(--ink-danger); margin-bottom:var(--sp-1); }
 .mshield-dashwidget .ms-conflict a { font-weight:600; white-space:nowrap; }
 
 /* ---------- Focus and motion ---------- */
@@ -1139,7 +1298,9 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-app .mshield-range-btn:focus-visible,
 .mshield-app .mshield-radio:has(input:focus-visible),
 .mshield-app .ms-choice:focus-visible,
-.mshield-app .mshield-logrow.is-clickable:focus-visible,
+/* focus-within, not focus-visible: the row is a div and never takes focus
+   itself. Its Details button does, and the ring belongs on the row. */
+.mshield-app .mshield-logrow.is-clickable:focus-within,
 .mshield-app .mshield-back a:focus-visible,
 .mshield-app .button:focus-visible,
 .mshield-app a:focus-visible,
@@ -1150,6 +1311,10 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
     outline:2px solid var(--brand); outline-offset:2px;
 }
 
+/* The only reduced-motion block in the file, and the only one needed: it
+   carries !important over every descendant of .mshield-app, which is where
+   every animated thing lives. Two more used to sit beside the tri knob and the
+   row flash, restating what this already said. */
 @media (prefers-reduced-motion: reduce) {
     .mshield-app, .mshield-app *, .mshield-app *::before, .mshield-app *::after,
     .mshield-drawer, .mshield-drawer *, .mshield-drawer-overlay {
@@ -1161,8 +1326,8 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 /* A number the plugin is telling you, next to a control you can change:
    flat, monospaced, no border, so it never reads as a control. */
 .mshield-app .mshield-readout {
-    display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:6px;
-    background:var(--surface-2); font-family:var(--mono); font-size:12px; color:var(--fg); white-space:nowrap;
+    display:inline-flex; align-items:center; gap:var(--sp-3); padding:3px 9px; border-radius:var(--radius-sm);
+    background:var(--surface-2); font-family:var(--mono); font-size:var(--text-base); color:var(--fg); white-space:nowrap;
 }
 .mshield-app .mshield-readout.is-warn { color:var(--ink-warn); }
 .mshield-app .mshield-readout.is-danger { color:var(--ink-danger); }
@@ -1170,72 +1335,73 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 
 /* An active filter that has no visible control of its own. */
 .mshield-app .mshield-chip {
-    display:inline-flex; align-items:center; gap:6px; padding:5px 6px 5px 11px; border-radius:999px;
-    background:var(--brand-soft); color:var(--fg); font-family:var(--mono); font-size:12px;
+    display:inline-flex; align-items:center; gap:var(--sp-3); padding:5px var(--sp-3) 5px 11px; border-radius:var(--radius-pill);
+    background:var(--brand-soft); color:var(--fg); font-family:var(--mono); font-size:var(--text-base);
 }
-.mshield-app .mshield-chip a { color:var(--fg-2); text-decoration:none; font-size:15px; line-height:1; padding:0 4px; border-radius:50%; }
+/* The x is sized to the circle it sits in, not to the type scale. */
+.mshield-app .mshield-chip a { color:var(--fg-2); text-decoration:none; font-size:15px; line-height:1; padding:0 var(--sp-2); border-radius:var(--radius-round); }
 .mshield-app .mshield-chip a:hover { color:var(--fg); background:var(--surface); }
 
 /* ---------- Scoring: every check on one grid ---------- */
 /* One row per check: on, name, cost, force level, how often it fires, and a
    caret only when there is more to set. Every score is visible at once. */
-.mshield-app .mshield-checks-tools { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:12px 16px; }
+.mshield-app .mshield-checks-tools { display:flex; align-items:center; gap:var(--sp-6); flex-wrap:wrap; padding:var(--sp-6) var(--sp-8); }
 .mshield-app .mshield-checks-tools .mshield-input { width:240px; max-width:100%; }
-.mshield-app .mshield-checks-chips { display:flex; flex-wrap:wrap; gap:6px; }
+.mshield-app .mshield-checks-chips { display:flex; flex-wrap:wrap; gap:var(--sp-3); }
 .mshield-app .mshield-chipbtn {
-    padding:4px 10px; border-radius:999px; border:1px solid var(--line); background:var(--surface);
-    color:var(--fg-2); font-size:12px; font-weight:600; cursor:pointer; line-height:1.3;
+    padding:var(--sp-2) var(--sp-5); border-radius:var(--radius-pill); border:1px solid var(--line); background:var(--surface);
+    color:var(--fg-2); font-size:var(--text-base); font-weight:600; cursor:pointer; line-height:1.3;
 }
 .mshield-app .mshield-chipbtn:hover { border-color:var(--brand); color:var(--fg); }
 .mshield-app .mshield-chipbtn.is-on { background:var(--brand); border-color:transparent; color:var(--on-brand); }
 .mshield-app .mshield-chipbtn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
 
-.mshield-app .mshield-checkgroup { padding:14px 16px 6px; }
-.mshield-app .mshield-checkgroup > h2 { margin-bottom:6px; }
+.mshield-app .mshield-checkgroup { padding:var(--sp-7) var(--sp-8) var(--sp-3); }
+.mshield-app .mshield-checkgroup > h2 { margin-bottom:var(--sp-3); }
 .mshield-app .mshield-checkgroup.is-hidden { display:none; }
 .mshield-app .mshield-checkgrid { display:flex; flex-direction:column; }
 .mshield-app .mshield-checkrow {
     display:grid; grid-template-columns:44px minmax(0,1fr) 110px 190px 90px 30px;
-    align-items:center; column-gap:12px; padding:9px 4px; border-top:1px solid var(--line-2);
+    align-items:center; column-gap:var(--sp-6); padding:9px var(--sp-2); border-top:1px solid var(--line-2);
 }
 .mshield-app .mshield-checkrow.is-head {
-    border-top:0; padding-top:2px; padding-bottom:6px;
-    font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--fg-3);
+    border-top:0; padding-top:var(--sp-1); padding-bottom:var(--sp-3);
+    font-size:var(--text-xs); font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--fg-3);
 }
 .mshield-app .mshield-checkrow.is-hidden { display:none; }
 .mshield-app .mshield-checkrow.is-off .mshield-sig-name { color:var(--fg-2); }
-.mshield-app .mshield-checkrow.is-changed { background:var(--brand-soft); border-radius:8px; }
-.mshield-app .mshield-checkrow.is-flash { animation:mshield-flash 2.6s ease-out 1; }
+.mshield-app .mshield-checkrow.is-changed { background:var(--brand-soft); border-radius:var(--radius-md); }
+.mshield-app .mshield-checkrow.is-flash { animation:mshield-flash var(--dur-flash) ease-out 1; }
 .mshield-app .mshield-checkrow .ms-cell { min-width:0; }
-.mshield-app .mshield-checkrow .ms-cell-name { display:flex; flex-direction:column; gap:2px; }
-.mshield-app .mshield-checkrow .ms-name-line { display:flex; align-items:center; gap:6px; }
+.mshield-app .mshield-checkrow .ms-cell-name { display:flex; flex-direction:column; gap:var(--sp-1); }
+.mshield-app .mshield-checkrow .ms-name-line { display:flex; align-items:center; gap:var(--sp-3); }
 .mshield-app .mshield-checkrow .mshield-sig-name { font-weight:650; color:var(--fg); }
 .mshield-app .mshield-checkrow .ms-cell-name .mshield-hint { margin:0; }
-.mshield-app .mshield-checkrow .ms-cell-cost { display:flex; flex-direction:column; gap:2px; }
+.mshield-app .mshield-checkrow .ms-cell-cost { display:flex; flex-direction:column; gap:var(--sp-1); }
 .mshield-app .mshield-checkrow .ms-cell-cost input[type="number"] { width:78px; }
 .mshield-app .mshield-checkrow .ms-cell-cost .mshield-hint { margin:0; }
-.mshield-app .mshield-checkrow .ms-noisy { color:var(--ink-danger); font-weight:700; margin-left:2px; }
+.mshield-app .mshield-checkrow .ms-noisy { color:var(--ink-danger); font-weight:700; margin-left:var(--sp-1); }
 .mshield-app .mshield-checkrow .ms-caret {
     display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; padding:0;
-    border:1px solid var(--line); border-radius:7px; background:var(--surface); color:var(--fg-2); cursor:pointer;
+    border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface); color:var(--fg-2); cursor:pointer;
 }
 .mshield-app .mshield-checkrow .ms-caret:hover { border-color:var(--brand); color:var(--fg); }
 .mshield-app .mshield-checkrow .ms-caret[aria-expanded="true"] svg { transform:rotate(180deg); }
-.mshield-app .mshield-checkrow .ms-row-more { grid-column:2 / -1; margin:6px 0 2px; }
-.mshield-app .mshield-checkrow .ms-row-more > summary { font-size:12px; font-weight:600; color:var(--fg-2); cursor:pointer; }
+.mshield-app .mshield-checkrow .ms-row-more { grid-column:2 / -1; margin:var(--sp-3) 0 var(--sp-1); }
+.mshield-app .mshield-checkrow .ms-row-more > summary { font-size:var(--text-base); font-weight:600; color:var(--fg-2); cursor:pointer; }
 /* With script the caret opens it, so the summary line is noise. */
 .mshield-app .mshield-checks.is-js .ms-row-more > summary { display:none; }
-.mshield-app .mshield-checkrow .ms-row-more .mshield-sig-config { margin-top:6px; }
+.mshield-app .mshield-checkrow .ms-row-more .mshield-sig-config { margin-top:var(--sp-3); }
 
 .mshield-app .mshield-savebar {
-    display:flex; align-items:center; gap:12px; margin-top:6px; padding:12px 16px;
-    background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow);
+    display:flex; align-items:center; gap:var(--sp-6); margin-top:var(--sp-3); padding:var(--sp-6) var(--sp-8);
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-xl); box-shadow:var(--shadow);
 }
 .mshield-app .mshield-savebar.is-dirty { position:sticky; bottom:12px; z-index:5; box-shadow:var(--shadow-lg); border-color:var(--brand); }
-.mshield-app .mshield-savebar .ms-savebar-note { font-size:13px; color:var(--fg-2); }
+.mshield-app .mshield-savebar .ms-savebar-note { font-size:var(--text-lg); color:var(--fg-2); }
 
 @media screen and (max-width:900px) {
-    .mshield-app .mshield-checkrow { grid-template-columns:36px minmax(0,1fr) 30px; row-gap:8px; }
+    .mshield-app .mshield-checkrow { grid-template-columns:36px minmax(0,1fr) 30px; row-gap:var(--sp-4); }
     .mshield-app .mshield-checkrow.is-head { display:none; }
     .mshield-app .mshield-checkrow .ms-cell-cost,
     .mshield-app .mshield-checkrow .ms-cell-floor,
@@ -1244,30 +1410,65 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 }
 
 /* ---------- Dashboard: the work row ---------- */
-.mshield-app .mshield-chart-head { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:10px; }
-.mshield-app .mshield-legend i.is-blocked { background:var(--danger); }
-.mshield-app .mshield-legend i.is-rate { background:var(--warn); }
-.mshield-app .mshield-legend i.is-flag { background:var(--flag); }
-.mshield-app .mshield-work { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:14px; }
-.mshield-app .mshield-workcard { display:flex; flex-direction:column; gap:10px; }
+.mshield-app .mshield-chart-head { display:flex; align-items:center; gap:var(--sp-7); flex-wrap:wrap; margin-bottom:var(--sp-5); }
+/* Unscoped, like .mshield-gauge above and for the same reason.
+   These were .mshield-app-scoped, and the WordPress dashboard widget carries
+   .mshield-scope -- so on that one screen the rules matched nothing and the
+   widget hardcoded three hex values in PHP to compensate. That is how the
+   chart stopped following the theme. One ramp, both scopes, no second copy.
+   The tooltip swatch is on the same line so it cannot drift either. */
+.mshield-legend i.is-blocked, .mshield-charttip .t-row i.is-blocked { background:var(--chart-blocked); }
+.mshield-legend i.is-rate,    .mshield-charttip .t-row i.is-rate    { background:var(--chart-rate); }
+.mshield-legend i.is-flag,    .mshield-charttip .t-row i.is-flag    { background:var(--chart-flagged); }
+
+/* The chart's three series, read from the same tokens the legend uses. The
+   stroke is set here rather than as an SVG presentation attribute so it
+   repaints when the theme attribute flips, with no re-render and no JS. */
+.mshield-chart .ms-s-blocked { stroke:var(--chart-blocked); }
+.mshield-chart .ms-s-rate    { stroke:var(--chart-rate); }
+.mshield-chart .ms-s-flagged { stroke:var(--chart-flagged); }
+.mshield-chart .ms-axis-y { font-family:var(--mono); }
+.mshield-chart .ms-axis-x { font-family:var(--sans); }
+.mshield-chart:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+
+/* Grouping the dashboard widget's chart head, legend and box so they read as
+   one block. The element was always emitted; it simply had no rule, so the
+   three children became three evenly-spread flex items of .mshield-dashwidget. */
+.mshield-dashwidget .ms-chartwrap { display:flex; flex-direction:column; gap:var(--sp-3); }
+
+/* A real empty state: an icon, a headline and a sentence, for a screen whose
+   whole content is absent. Distinct from .mshield-empty, which the note by it
+   defines as a sentence standing where content would have been -- the Fraud
+   Review queue was building this shape out of inline style attributes. */
+/* A fieldset exists here only to carry a legend, so it must contribute no
+   box of its own. min-width:0 is not optional: a fieldset's default
+   min-content width stops .mshield-radios wrapping inside it. */
+.mshield-fieldset { border:0; padding:0; margin:0; min-width:0; }
+
+.mshield-emptystate { text-align:center; padding:var(--sp-12) var(--sp-10); }
+.mshield-emptystate svg { display:block; margin:0 auto var(--sp-6); color:var(--ink-ok); }
+.mshield-emptystate .ms-title { font-size:var(--text-2xl); font-weight:650; margin-bottom:var(--sp-2); }
+.mshield-emptystate .ms-desc { font-size:var(--text-lg); color:var(--fg-2); margin:0; }
+.mshield-app .mshield-work { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:var(--sp-7); }
+.mshield-app .mshield-workcard { display:flex; flex-direction:column; gap:var(--sp-5); }
 .mshield-app .mshield-workcard .mshield-card-title { margin:0; }
 .mshield-app .mshield-workcard .mshield-card-link { align-self:flex-start; margin-top:auto; }
 .mshield-app .mshield-workcard .mshield-btn { align-self:flex-start; margin-top:auto; }
 .mshield-app .mshield-workcard > p.description { margin:0; }
-.mshield-app .ms-work-big { display:flex; align-items:baseline; gap:8px; }
-.mshield-app .ms-work-big .n { font-size:30px; font-weight:700; letter-spacing:-.03em; font-family:var(--mono); }
-.mshield-app .ms-work-big .u { font-size:12.5px; color:var(--fg-2); }
-.mshield-app .ms-work-figures { display:flex; gap:18px; flex-wrap:wrap; }
+.mshield-app .ms-work-big { display:flex; align-items:baseline; gap:var(--sp-4); }
+.mshield-app .ms-work-big .n { font-size:var(--text-6xl); font-weight:700; letter-spacing:-.03em; font-family:var(--mono); }
+.mshield-app .ms-work-big .u { font-size:var(--text-md); color:var(--fg-2); }
+.mshield-app .ms-work-figures { display:flex; gap:var(--sp-9); flex-wrap:wrap; }
 .mshield-app .ms-work-figure { display:flex; flex-direction:column; }
-.mshield-app .ms-work-figure .n { font-size:22px; font-weight:700; letter-spacing:-.02em; font-family:var(--mono); }
-.mshield-app .ms-work-figure .u { font-size:11.5px; color:var(--fg-2); }
+.mshield-app .ms-work-figure .n { font-size:var(--text-4xl); font-weight:700; letter-spacing:-.02em; font-family:var(--mono); }
+.mshield-app .ms-work-figure .u { font-size:var(--text-sm); color:var(--fg-2); }
 .mshield-app .ms-work-figure.is-bad .n { color:var(--ink-danger); }
 .mshield-app .ms-work-figure.is-lost .n { color:var(--ink-warn); }
-.mshield-app .ms-work-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
-.mshield-app .ms-work-list li { display:flex; align-items:baseline; justify-content:space-between; gap:10px; font-size:13px; color:var(--fg-2); }
+.mshield-app .ms-work-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--sp-4); }
+.mshield-app .ms-work-list li { display:flex; align-items:baseline; justify-content:space-between; gap:var(--sp-5); font-size:var(--text-lg); color:var(--fg-2); }
 .mshield-app .ms-work-list li strong { color:var(--fg); font-weight:600; }
 .mshield-app .ms-work-list .mshield-card-link { flex:none; margin:0; }
-.mshield-app .mshield-empty.is-padded { padding:14px 18px; }
+.mshield-app .mshield-empty.is-padded { padding:var(--sp-7) var(--sp-9); }
 @media screen and (max-width:900px) {
     .mshield-app .mshield-work { grid-template-columns:1fr; }
 }
@@ -1279,8 +1480,8 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    size and the dot says the same thing for free. */
 .mshield-app .mshield-levelrow > td:first-child { border-left:3px solid var(--line); }
 .mshield-app .mshield-levelrow .ms-leveldot {
-    display:inline-block; width:8px; height:8px; border-radius:50%;
-    background:var(--fg-3); margin-right:8px; vertical-align:middle;
+    display:inline-block; width:8px; height:8px; border-radius:var(--radius-round);
+    background:var(--fg-3); margin-right:var(--sp-4); vertical-align:middle;
 }
 
 .mshield-app .mshield-levelrow.s-trusted  > td { background:var(--tint-ok); }
@@ -1291,16 +1492,16 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-app .mshield-levelrow.s-banned   > td { background:var(--tint-danger); }
 
 .mshield-app .mshield-levelrow.s-trusted  > td:first-child { border-left-color:var(--ink-ok); }
-.mshield-app .mshield-levelrow.s-low      > td:first-child { border-left-color:var(--ink-lime); }
+.mshield-app .mshield-levelrow.s-low      > td:first-child { border-left-color:var(--lime); }
 .mshield-app .mshield-levelrow.s-elevated > td:first-child { border-left-color:var(--ink-warn); }
-.mshield-app .mshield-levelrow.s-high     > td:first-child { border-left-color:var(--ink-orange); }
+.mshield-app .mshield-levelrow.s-high     > td:first-child { border-left-color:var(--orange); }
 .mshield-app .mshield-levelrow.s-rejected > td:first-child,
 .mshield-app .mshield-levelrow.s-banned   > td:first-child { border-left-color:var(--ink-danger); }
 
 .mshield-app .mshield-levelrow.s-trusted  .ms-leveldot { background:var(--ink-ok); }
-.mshield-app .mshield-levelrow.s-low      .ms-leveldot { background:var(--ink-lime); }
+.mshield-app .mshield-levelrow.s-low      .ms-leveldot { background:var(--lime); }
 .mshield-app .mshield-levelrow.s-elevated .ms-leveldot { background:var(--ink-warn); }
-.mshield-app .mshield-levelrow.s-high     .ms-leveldot { background:var(--ink-orange); }
+.mshield-app .mshield-levelrow.s-high     .ms-leveldot { background:var(--orange); }
 .mshield-app .mshield-levelrow.s-rejected .ms-leveldot,
 .mshield-app .mshield-levelrow.s-banned   .ms-leveldot { background:var(--ink-danger); }
 
@@ -1331,3 +1532,169 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
     color:var(--fg-2); background:var(--surface-2); cursor:default;
 }
 .mshield-app input.mshield-readonly:focus { border-color:var(--line); box-shadow:none; }
+
+/* ---------- Documentation ---------- */
+/* The manual used to ship a 160-line <style> inside its own view, with a type
+   scale nobody else used (17 / 21 / 26px) and a .callout that shared a name
+   with nothing. It is a tab of this app, so it is styled from this app's
+   tokens here, beside everything else. Its 900px breakpoint already matched
+   the one below, so nothing moved there.
+   .mshield-callout keeps its own identity on purpose: a left-bordered aside
+   inside running prose is not .mshield-banner, which is a filled page-level
+   notice. Folding them would have changed both. */
+/* The app's own tokens, so the manual is the same product as the tabs
+   and follows the theme toggle like everything else. */
+.mshield-docs {
+    font-family: var(--sans);
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow);
+    margin-top: var(--sp-6);
+    display: flex;
+    align-items: flex-start;
+    gap: 48px;
+    width: 100%;
+}
+.mshield-docs * { box-sizing: border-box; }
+
+/* Sidebar */
+.mshield-docs-nav {
+    flex: 0 0 240px;
+    position: sticky;
+    top: 32px;
+    align-self: flex-start;
+    padding: var(--sp-12) var(--sp-10);
+    border-right: 1px solid var(--line);
+    max-height: calc(100vh - 64px);
+    overflow-y: auto;
+}
+.mshield-docs-nav .nav-title {
+    font-size: var(--text-base);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fg-2);
+    margin: 22px 0 var(--sp-4);
+}
+.mshield-docs-nav .nav-title:first-child { margin-top: 0; }
+.mshield-docs-nav a {
+    display: block;
+    padding: 5px var(--sp-5);
+    font-size: var(--text-xl);
+    color: var(--fg);
+    text-decoration: none;
+    border-left: 2px solid transparent;
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.mshield-docs-nav a:hover { color: var(--fg); background: var(--surface-2); }
+.mshield-docs-nav a.active { color: var(--brand); border-left-color: var(--brand); font-weight: 600; }
+
+/* Reading column */
+.mshield-docs-main {
+    flex: 1 1 auto;
+    padding: 32px var(--sp-13) 64px;
+    min-width: 0;
+}
+.mshield-docs-main .mshield-docs-title {
+    font-size: var(--text-5xl);
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    margin: 0 0 var(--sp-4);
+    color: var(--fg);
+}
+.mshield-docs-main .lede { font-size: var(--text-2xl); color: var(--fg-2); margin: 0 0 var(--sp-4); }
+.mshield-docs-main h2:not(.mshield-docs-title) {
+    font-size: var(--text-4xl);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    margin: 56px 0 var(--sp-6);
+    padding-top: var(--sp-6);
+    color: var(--fg);
+}
+.mshield-docs-main h3 {
+    font-size: var(--text-3xl);
+    font-weight: 600;
+    line-height: 1.3;
+    margin: 32px 0 var(--sp-4);
+    color: var(--fg);
+}
+.mshield-docs-main h4 {
+    font-size: var(--text-xl);
+    font-weight: 600;
+    line-height: 1.35;
+    margin: var(--sp-11) 0 var(--sp-3);
+    color: var(--fg);
+}
+.mshield-docs-main p,
+.mshield-docs-main li { font-size: var(--text-xl); line-height: 1.6; color: var(--fg); }
+.mshield-docs-main a { color: var(--brand); text-decoration: none; }
+.mshield-docs-main a:hover { text-decoration: underline; }
+.mshield-docs-main code {
+    font-family: var(--mono);
+    font-size: var(--text-md);
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
+    padding: var(--sp-1) var(--sp-3);
+    color: var(--fg);
+}
+.mshield-docs-main table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: var(--sp-8) 0;
+    font-size: var(--text-xl);
+}
+.mshield-docs-main th,
+.mshield-docs-main td {
+    border: 1px solid var(--line);
+    padding: var(--sp-4) var(--sp-6);
+    text-align: left;
+    vertical-align: top;
+    line-height: 1.5;
+}
+.mshield-docs-main th { background: var(--surface-2); font-weight: 600; }
+.mshield-docs-main .default { color: var(--fg-2); white-space: nowrap; }
+
+.mshield-docs-main .mshield-callout {
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--fg-2);
+    border-radius: var(--radius-sm);
+    padding: var(--sp-6) var(--sp-8);
+    margin: var(--sp-10) 0;
+    background: var(--surface);
+}
+.mshield-docs-main .mshield-callout .mshield-callout-label {
+    font-size: var(--text-base);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fg-2);
+    display: block;
+    margin-bottom: var(--sp-2);
+}
+.mshield-docs-main .mshield-callout.important { border-left-color: var(--brand); background: var(--brand-soft); }
+.mshield-docs-main .mshield-callout.important .mshield-callout-label { color: var(--brand); }
+.mshield-docs-main .mshield-callout p { margin: 0; font-size: var(--text-2xl); }
+
+.mshield-docs-main .field {
+    font-weight: 600;
+}
+.mshield-docs-main hr { border: 0; border-top: 1px solid var(--line); margin: var(--sp-13) 0; }
+.mshield-docs-main ul, .mshield-docs-main ol { padding-left: 22px; }
+.mshield-docs-main li { margin: var(--sp-2) 0; }
+
+@media screen and (max-width: 900px) {
+    .mshield-docs { flex-direction: column; gap: 0; }
+    .mshield-docs-nav {
+        position: static;
+        flex-basis: auto;
+        width: 100%;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+        max-height: none;
+    }
+    .mshield-docs-main { padding: var(--sp-11); }
+}

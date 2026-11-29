@@ -40,7 +40,7 @@ setup_wizard::form_open( 'scoring' );
 <?php
 // Real radio inputs, not the sliding switch used on the Scoring tab: that
 // control is built from links, which cannot carry a value through a form post.
-admin_page::radios( 'mshield_profile', $mshield_choices, $mshield_current );
+admin_page::radios( 'mshield_profile', $mshield_choices, $mshield_current, [], __( 'Scoring profile', 'mighty-shield' ) );
 ?>
 
 <div class="mshield-setup-blurbs">

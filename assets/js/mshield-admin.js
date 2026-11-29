@@ -41,7 +41,9 @@
         dark:   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg>'
     };
     var THEME_LABELS = { system: __( 'System', 'mighty-shield' ), light: __( 'Light', 'mighty-shield' ), dark: __( 'Dark', 'mighty-shield' ) };
-    var THEME_NEXT   = { system: 'light', light: 'dark', dark: 'system' };
+    // Light is the default, so the cycle starts there: Light -> Dark ->
+    // System -> Light. See admin_page::current_theme() for why.
+    var THEME_NEXT   = { light: 'dark', dark: 'system', system: 'light' };
 
     function syncBody( mode ) {
         document.body.classList.remove( 'mshield-theme-dark', 'mshield-theme-system' );
@@ -60,7 +62,7 @@
         syncBody( app.getAttribute( 'data-theme' ) );
 
         toggle.addEventListener( 'click', function() {
-            var next = THEME_NEXT[ app.getAttribute( 'data-theme' ) ] || 'system';
+            var next = THEME_NEXT[ app.getAttribute( 'data-theme' ) ] || 'dark';
             app.setAttribute( 'data-theme', next );
             syncBody( next );
 
@@ -117,7 +119,32 @@
             return d;
         }
 
+        // Where focus came from, so close() can put it back. Without this a
+        // keyboard user who closes the drawer is returned to the top of the
+        // document and has to tab all the way down again.
+        var lastFocused = null;
+
+        function trapTab( e ) {
+            if ( e.key !== 'Tab' ) return;
+            var panel = mount.querySelector( '.mshield-drawer' );
+            if ( ! panel ) return;
+            // Queried on every press: the drawer's contents are rebuilt on
+            // each open and the "Get IP" button removes itself, so a cached
+            // list would go stale.
+            var f = panel.querySelectorAll( 'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])' );
+            if ( ! f.length ) return;
+            var first = f[ 0 ], last = f[ f.length - 1 ];
+            if ( e.shiftKey && document.activeElement === first ) { last.focus(); e.preventDefault(); }
+            else if ( ! e.shiftKey && document.activeElement === last ) { first.focus(); e.preventDefault(); }
+        }
+
+        function onKeydown( e ) {
+            if ( e.key === 'Escape' ) { close(); return; }
+            trapTab( e );
+        }
+
         function open( d, row ) {
+            lastFocused = document.activeElement;
             current = d; currentRow = row || null;
             var det = d.details || {};
             var rawLines = [];
@@ -133,9 +160,9 @@
 
             mount.innerHTML =
                 '<div class="mshield-drawer-overlay" data-close>' +
-                  '<div class="mshield-drawer" role="dialog" aria-label="' + esc( __( 'Event detail', 'mighty-shield' ) ) + '">' +
+                  '<div class="mshield-drawer" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="mshield-drawer-title">' +
                     '<div class="mshield-drawer-head">' +
-                      '<div><div class="mshield-card-title">' + esc( __( 'Event detail', 'mighty-shield' ) ) + '</div>' +
+                      '<div><div class="mshield-card-title" id="mshield-drawer-title">' + esc( __( 'Event detail', 'mighty-shield' ) ) + '</div>' +
                       '<div class="mshield-mono" style="font-size:12px;color:var(--fg-3);margin-top:2px">' + esc( d.time || '' ) + '</div></div>' +
                       '<span class="mshield-spacer"></span>' +
                       '<button class="mshield-btn is-small" data-close aria-label="' + esc( __( 'Close', 'mighty-shield' ) ) + '">&times;</button>' +
@@ -155,9 +182,21 @@
                     ( actions ? '<div class="mshield-drawer-foot">' + actions + '</div>' : '' ) +
                   '</div>' +
                 '</div>';
+
+            var panel = mount.querySelector( '.mshield-drawer' );
+            if ( panel ) panel.focus();
+
+            document.addEventListener( 'keydown', onKeydown );
         }
 
-        function close() { mount.innerHTML = ''; }
+        function close() {
+            if ( ! mount.firstChild ) return;
+            document.removeEventListener( 'keydown', onKeydown );
+            mount.innerHTML = '';
+            // Back to the control that opened it.
+            if ( lastFocused && document.contains( lastFocused ) ) lastFocused.focus();
+            lastFocused = null;
+        }
 
         document.querySelectorAll( '.mshield-logrow.is-clickable' ).forEach( function( row ) {
             row.addEventListener( 'click', function( e ) {
@@ -165,6 +204,25 @@
                 if ( e.target.closest( 'input, a' ) ) return;
                 open( rowData( row ), row );
             } );
+
+            // The row is a div, and a div does not take focus -- so until now
+            // the whole detail drawer was reachable by pointer only, even
+            // though the stylesheet has carried a :focus-visible ring for this
+            // row all along. The row keeps its click as a pointer
+            // convenience; this button is the real control.
+            //
+            // A button, not role="button" on the row itself: the row contains
+            // the bulk-select checkbox, and a button's presentational-children
+            // requirement would flatten that checkbox out of the accessibility
+            // tree entirely.
+            var btn = row.querySelector( '[data-ms-details]' );
+            if ( btn ) {
+                btn.addEventListener( 'click', function( e ) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    open( rowData( row ), row );
+                } );
+            }
         } );
 
         mount.addEventListener( 'click', function( e ) {
@@ -206,7 +264,124 @@
                 .catch( function() { btn.disabled = false; btn.textContent = __( 'Get IP', 'mighty-shield' ); } );
         } );
 
-        document.addEventListener( 'keydown', function( e ) { if ( e.key === 'Escape' ) close(); } );
+    }
+
+    /* ---------- Show a row only when a control says so ---------- */
+    /*
+     * One helper, replacing three near-identical <script> blocks that had been
+     * copied between ai.php, blocking.php and whitelist.php -- each watching a
+     * radio or a select and showing or hiding the rows that belong to it.
+     *
+     * Markup contract, on the element that should appear and disappear:
+     *
+     *     data-ms-show-when="<control name>:<value>[,<value>]"
+     *     data-ms-show-when="<control name>:!<value>"      (negated)
+     *
+     * It toggles the `hidden` ATTRIBUTE rather than style.display, because
+     * `.mshield-app [hidden] { display:none !important }` already exists in
+     * the stylesheet for exactly this -- the note beside it records the bug
+     * where an author display rule beat an inline one. Reusing that hook
+     * honours a decision already made instead of inventing a second mechanism.
+     *
+     * The initial state is applied here and not server-side on purpose: a row
+     * hidden in the delivered HTML would stay hidden for anyone without JS,
+     * which is a regression, not a fix.
+     */
+    function initReveal() {
+
+        var els = document.querySelectorAll( '[data-ms-show-when]' );
+        if ( ! els.length ) return;
+
+        var watched = {};
+
+        function controlValue( name ) {
+            var checked = document.querySelector( 'input[name="' + name + '"]:checked' );
+            if ( checked ) return checked.value;
+            var field = document.querySelector( '[name="' + name + '"]' );
+            return field ? field.value : '';
+        }
+
+        function sync() {
+            els.forEach( function ( el ) {
+                var spec = el.getAttribute( 'data-ms-show-when' ) || '';
+                var at   = spec.indexOf( ':' );
+                if ( at < 0 ) return;
+
+                var name = spec.slice( 0, at );
+                var want = spec.slice( at + 1 );
+                var neg  = want.charAt( 0 ) === '!';
+                if ( neg ) want = want.slice( 1 );
+
+                var now   = controlValue( name );
+                var match = want.split( ',' ).indexOf( now ) !== -1;
+
+                el.hidden = neg ? match : ! match;
+            } );
+        }
+
+        els.forEach( function ( el ) {
+            var spec = el.getAttribute( 'data-ms-show-when' ) || '';
+            var name = spec.split( ':' )[ 0 ];
+            if ( ! name || watched[ name ] ) return;
+            watched[ name ] = true;
+            document.querySelectorAll( '[name="' + name + '"]' ).forEach( function ( input ) {
+                input.addEventListener( 'change', sync );
+            } );
+        } );
+
+        sync();
+
+    }
+
+    /* ---------- Documentation: which section am I in ---------- */
+    /*
+     * Was a <script> at the foot of the manual's own view. It is the same app,
+     * so it lives with the rest of the behaviour.
+     *
+     * The sorting below is load-bearing and is kept exactly as it was: the
+     * sections are ordered by their position on the page, not by their order
+     * in the sidebar. The two were once assumed to be the same, and when they
+     * drifted the highlight stuck on whichever link came last in the sidebar
+     * rather than the section being read.
+     *
+     * aria-current is new. The highlight was a colour and a left border, which
+     * is nothing at all to a screen reader.
+     */
+    function initDocsNav() {
+
+        var nav = document.querySelector( '.mshield-docs-nav' );
+        if ( ! nav ) return;
+
+        var links = Array.prototype.slice.call( nav.querySelectorAll( 'a' ) );
+
+        var sections = links
+            .map( function ( a ) { return document.getElementById( a.getAttribute( 'href' ).slice( 1 ) ); } )
+            .filter( Boolean )
+            .sort( function ( a, b ) { return a.offsetTop - b.offsetTop; } );
+
+        if ( ! sections.length ) return;
+
+        var last = null;
+
+        function onScroll() {
+            var pos = window.scrollY + 120;
+            var current = sections[ 0 ];
+            for ( var i = 0; i < sections.length; i++ ) {
+                if ( sections[ i ].offsetTop <= pos ) current = sections[ i ];
+            }
+            if ( current === last ) return;
+            last = current;
+            links.forEach( function ( a ) {
+                var on = current && a.getAttribute( 'href' ) === '#' + current.id;
+                a.classList.toggle( 'active', on );
+                if ( on ) { a.setAttribute( 'aria-current', 'true' ); }
+                else { a.removeAttribute( 'aria-current' ); }
+            } );
+        }
+
+        window.addEventListener( 'scroll', onScroll, { passive: true } );
+        onScroll();
+
     }
 
     /* ---------- Logs bulk select ---------- */
@@ -268,6 +443,38 @@
 
         function esc2( s ) { return String( s == null ? '' : s ).replace( /[&<>"]/g, function( c ) { return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]; } ); }
 
+        // The chart's accessible name. The dashboard has a visible <h2> to
+        // point at; the WordPress dashboard widget has no title element at
+        // all, so it falls back to a label. initChart() already treats the
+        // title and the range as optional, and this follows that.
+        function nameAttr() {
+            return titleEl && titleEl.id
+                ? ' aria-labelledby="' + titleEl.id + '"'
+                : ' aria-label="' + esc2( __( 'Events over time', 'mighty-shield' ) ) + '"';
+        }
+
+        function srTable( s ) {
+            var labels = s.labels || [], B = s.blocked || [], R = s.rate_limited || [], F = s.flagged || [];
+            var head = '<caption>' + esc2( titleEl ? titleEl.textContent : __( 'Events over time', 'mighty-shield' ) ) + '</caption>' +
+                '<thead><tr><th>' + esc2( __( 'Date', 'mighty-shield' ) ) + '</th><th>' + esc2( __( 'Blocked', 'mighty-shield' ) ) +
+                '</th><th>' + esc2( __( 'Rate-limited', 'mighty-shield' ) ) + '</th><th>' + esc2( __( 'Flagged', 'mighty-shield' ) ) + '</th></tr></thead><tbody>';
+            var body = '';
+            for ( var i = 0; i < labels.length; i++ ) {
+                body += '<tr><th scope="row">' + esc2( labels[ i ] ) + '</th><td>' + ( B[ i ] || 0 ) +
+                    '</td><td>' + ( R[ i ] || 0 ) + '</td><td>' + ( F[ i ] || 0 ) + '</td></tr>';
+            }
+            return '<table class="screen-reader-text">' + head + body + '</tbody></table>';
+        }
+
+        // Spoken when the keyboard moves along the series.
+        function announce( s, i ) {
+            var live = document.getElementById( 'mshield-chart-live' );
+            if ( ! live ) return;
+            live.textContent = ( s.labels[ i ] || '' ) + ': ' +
+                sprintf( __( '%1$d blocked, %2$d rate-limited, %3$d flagged', 'mighty-shield' ),
+                    s.blocked[ i ] || 0, s.rate_limited[ i ] || 0, s.flagged[ i ] || 0 );
+        }
+
         function render( s ) {
             var labels = s.labels || [], B = s.blocked || [], R = s.rate_limited || [], F = s.flagged || [];
             var n = labels.length;
@@ -276,9 +483,14 @@
 
             function X( i ) { return n > 1 ? L + i * ( pw / ( n - 1 ) ) : L + pw / 2; }
             function Y( v ) { return Bt - ( v / max ) * ph; }
-            function poly( a, color, w ) {
+            // A class, not a colour. The three series used to carry literal
+            // hex, which is why the chart was the one thing on the page that
+            // ignored the theme toggle -- and why the rate-limited line was
+            // drawn in --warn at 2.22:1, near-invisible on a white card.
+            // The stroke now comes from --chart-* in the stylesheet.
+            function poly( a, cls, w ) {
                 var pts = a.map( function( v, i ) { return X( i ).toFixed( 1 ) + ',' + Y( v ).toFixed( 1 ); } ).join( ' ' );
-                return '<polyline points="' + pts + '" fill="none" stroke="' + color + '" stroke-width="' + w + '" stroke-linejoin="round" stroke-linecap="round"></polyline>';
+                return '<polyline points="' + pts + '" class="' + cls + '" fill="none" stroke-width="' + w + '" stroke-linejoin="round" stroke-linecap="round"></polyline>';
             }
 
             var grid = '';
@@ -286,23 +498,29 @@
                 var yy = T + ( ph * g / 2 );
                 var val = Math.round( max * ( 1 - g / 2 ) );
                 grid += '<line x1="' + L + '" y1="' + yy.toFixed( 1 ) + '" x2="' + ( W - Rr ) + '" y2="' + yy.toFixed( 1 ) + '" stroke="var(--line-2)"></line>';
-                grid += '<text x="' + ( L - 6 ) + '" y="' + ( yy + 3 ).toFixed( 1 ) + '" text-anchor="end" font-size="10.5" font-family="JetBrains Mono,monospace" fill="var(--fg-3)">' + val + '</text>';
+                grid += '<text x="' + ( L - 6 ) + '" y="' + ( yy + 3 ).toFixed( 1 ) + '" text-anchor="end" font-size="10.5" class="ms-axis-y" fill="var(--fg-3)">' + val + '</text>';
             }
 
             var step = Math.max( 1, Math.ceil( n / 8 ) ), xl = '';
             for ( var i = 0; i < n; i += step ) {
-                xl += '<text x="' + X( i ).toFixed( 1 ) + '" y="' + ( H - 8 ) + '" text-anchor="middle" font-size="10.5" font-family="Public Sans,sans-serif" fill="var(--fg-3)">' + esc2( labels[ i ] ) + '</text>';
+                xl += '<text x="' + X( i ).toFixed( 1 ) + '" y="' + ( H - 8 ) + '" text-anchor="middle" font-size="10.5" class="ms-axis-x" fill="var(--fg-3)">' + esc2( labels[ i ] ) + '</text>';
             }
 
             box.innerHTML =
-                '<svg viewBox="0 0 ' + W + ' ' + H + '" class="mshield-chart" id="mshield-chart-svg">' +
+                '<svg viewBox="0 0 ' + W + ' ' + H + '" class="mshield-chart" id="mshield-chart-svg"' +
+                    ' role="img" tabindex="0"' + nameAttr() + '>' +
                     grid + xl +
-                    poly( F, '#8c5ce6', 2.2 ) + poly( R, '#dba617', 2.2 ) + poly( B, '#d63638', 2.4 ) +
+                    poly( F, 'ms-s-flagged', 2.2 ) + poly( R, 'ms-s-rate', 2.2 ) + poly( B, 'ms-s-blocked', 2.4 ) +
                     '<line id="mshield-guide" x1="0" y1="' + T + '" x2="0" y2="' + Bt + '" stroke="var(--fg-3)" stroke-width="1" opacity="0"></line>' +
                     '<g id="mshield-dots"></g>' +
                     '<rect id="mshield-hit" x="' + L + '" y="' + T + '" width="' + pw + '" height="' + ph + '" fill="transparent" style="cursor:crosshair"></rect>' +
                 '</svg>' +
-                '<div class="mshield-charttip" id="mshield-charttip" style="opacity:0"></div>';
+                '<div class="mshield-charttip" id="mshield-charttip" style="opacity:0"></div>' +
+                // The real fallback. An aria-label cannot carry thirty data
+                // points, and a chart nobody can read is a chart that is only
+                // decorative. Hidden visually, present to a screen reader.
+                srTable( s ) +
+                '<div class="screen-reader-text" role="status" aria-live="polite" id="mshield-chart-live"></div>';
 
             // Sub line: totals for the visible range.
             if ( subEl ) {
@@ -328,30 +546,55 @@
 
             function hide() { guide.setAttribute( 'opacity', '0' ); dots.innerHTML = ''; tip.style.opacity = '0'; }
 
-            hit.addEventListener( 'mousemove', function( e ) {
-                var rect = svg.getBoundingClientRect();
-                var vbx  = ( e.clientX - rect.left ) / rect.width * W;
-                var i    = n > 1 ? Math.round( ( vbx - L ) / ( pw / ( n - 1 ) ) ) : 0;
-                i = Math.max( 0, Math.min( n - 1, i ) );
+            // One code path, three ways in: the pointer, the arrow keys and
+            // blur. The body of this used to live inside the mousemove
+            // handler, which is why the chart was pointer-only.
+            var cur = 0;
 
+            function showPoint( i ) {
+                i = Math.max( 0, Math.min( n - 1, i ) );
+                cur = i;
+
+                var rect = svg.getBoundingClientRect();
                 var px = X( i );
                 guide.setAttribute( 'x1', px ); guide.setAttribute( 'x2', px ); guide.setAttribute( 'opacity', '1' );
 
-                var cols = [ [ s.blocked, '#d63638' ], [ s.rate_limited, '#dba617' ], [ s.flagged, '#8c5ce6' ] ];
+                var cols = [ [ s.blocked, 'ms-s-blocked' ], [ s.rate_limited, 'ms-s-rate' ], [ s.flagged, 'ms-s-flagged' ] ];
                 var dm = '';
-                cols.forEach( function( c ) { dm += '<circle cx="' + px.toFixed( 1 ) + '" cy="' + Y( c[0][i] ).toFixed( 1 ) + '" r="3.6" fill="var(--surface)" stroke="' + c[1] + '" stroke-width="2.2"></circle>'; } );
+                cols.forEach( function( c ) { dm += '<circle cx="' + px.toFixed( 1 ) + '" cy="' + Y( c[0][i] ).toFixed( 1 ) + '" r="3.6" fill="var(--surface)" class="' + c[1] + '" stroke-width="2.2"></circle>'; } );
                 dots.innerHTML = dm;
 
                 tip.innerHTML =
                     '<div class="t-label">' + esc2( s.labels[ i ] ) + '</div>' +
-                    '<div class="t-row"><i style="background:#d63638"></i>' + esc2( __( 'Blocked', 'mighty-shield' ) ) + ' <b>' + s.blocked[ i ] + '</b></div>' +
-                    '<div class="t-row"><i style="background:#dba617"></i>' + esc2( __( 'Rate-limited', 'mighty-shield' ) ) + ' <b>' + s.rate_limited[ i ] + '</b></div>' +
-                    '<div class="t-row"><i style="background:#8c5ce6"></i>' + esc2( __( 'Flagged', 'mighty-shield' ) ) + ' <b>' + s.flagged[ i ] + '</b></div>';
+                    '<div class="t-row"><i class="is-blocked"></i>' + esc2( __( 'Blocked', 'mighty-shield' ) ) + ' <b>' + s.blocked[ i ] + '</b></div>' +
+                    '<div class="t-row"><i class="is-rate"></i>' + esc2( __( 'Rate-limited', 'mighty-shield' ) ) + ' <b>' + s.rate_limited[ i ] + '</b></div>' +
+                    '<div class="t-row"><i class="is-flag"></i>' + esc2( __( 'Flagged', 'mighty-shield' ) ) + ' <b>' + s.flagged[ i ] + '</b></div>';
                 var leftPx = ( px / W ) * rect.width;
                 tip.style.left = Math.min( rect.width - 150, Math.max( 0, leftPx + 10 ) ) + 'px';
                 tip.style.opacity = '1';
+                announce( s, i );
+            }
+
+            hit.addEventListener( 'mousemove', function( e ) {
+                var rect = svg.getBoundingClientRect();
+                var vbx  = ( e.clientX - rect.left ) / rect.width * W;
+                showPoint( n > 1 ? Math.round( ( vbx - L ) / ( pw / ( n - 1 ) ) ) : 0 );
             } );
             hit.addEventListener( 'mouseleave', hide );
+
+            // Clamped, never wrapped -- the stepper makes the same choice a
+            // few hundred lines down, and for the same reason: running off
+            // the end of a range should stop, not teleport.
+            svg.addEventListener( 'keydown', function( e ) {
+                var k = e.key;
+                if ( k === 'ArrowRight' ) { showPoint( cur + 1 ); }
+                else if ( k === 'ArrowLeft' ) { showPoint( cur - 1 ); }
+                else if ( k === 'Home' ) { showPoint( 0 ); }
+                else if ( k === 'End' ) { showPoint( n - 1 ); }
+                else { return; }
+                e.preventDefault();
+            } );
+            svg.addEventListener( 'blur', hide );
         }
 
         function setRange( range, btn ) {
@@ -859,6 +1102,6 @@
         setTimeout( poll, 5000 );
     }
 
-    ready( function() { initTheme(); initDrawer(); initBulk(); initRadios(); initSteppers(); initChart(); initOrderPanel(); initChecks(); initScoringProfile(); initTestConnection(); initSaveBars(); initLogFilters(); initBackfill(); } );
+    ready( function() { initTheme(); initDrawer(); initBulk(); initRadios(); initSteppers(); initChart(); initOrderPanel(); initChecks(); initScoringProfile(); initTestConnection(); initSaveBars(); initLogFilters(); initBackfill(); initReveal(); initDocsNav(); } );
 
 } )();

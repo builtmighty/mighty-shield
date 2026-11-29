@@ -2,9 +2,15 @@
 /**
  * Documentation view.
  *
- * Self-contained, light-mode user guide for MightyShield. Styling follows
- * docs-style-guide.md (Apple HIG-inspired, brand-red accent, no images).
- * All CSS is scoped under .mshield-docs so it never affects other tabs.
+ * The user guide, as a tab of the same app: a sticky menu beside a reading
+ * column, styled from the plugin's own tokens in assets/css/mshield-admin.css
+ * under "Documentation", and scoped to .mshield-docs so it reaches no other
+ * tab.
+ *
+ * The note that used to sit here described a docs-style-guide.md that is not
+ * in this repository, an "Apple HIG-inspired, brand-red accent" that never
+ * matched --brand (a blue), and a "light-mode" guide that has followed the
+ * theme toggle since it started reading --surface and --fg.
  *
  * @package MightyShield
  * @since   1.4.0
@@ -36,164 +42,6 @@ $actions = \MightyShield\Includes\actions::CATALOG;
 
 <div class="mshield-docs">
 
-    <style>
-        /* The app's own tokens, so the manual is the same product as the tabs
-           and follows the theme toggle like everything else. */
-        .mshield-docs {
-            font-family: var(--sans);
-            color: var(--fg);
-            background: var(--surface);
-            border: 1px solid var(--line);
-            border-radius: 12px;
-            box-shadow: var(--shadow);
-            margin-top: 12px;
-            display: flex;
-            align-items: flex-start;
-            gap: 48px;
-            width: 100%;
-        }
-        .mshield-docs * { box-sizing: border-box; }
-
-        /* Sidebar */
-        .mshield-docs-nav {
-            flex: 0 0 240px;
-            position: sticky;
-            top: 32px;
-            align-self: flex-start;
-            padding: 28px 20px;
-            border-right: 1px solid var(--line);
-            max-height: calc(100vh - 64px);
-            overflow-y: auto;
-        }
-        .mshield-docs-nav .nav-title {
-            font-size: 12px;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-            color: var(--fg-2);
-            margin: 22px 0 8px;
-        }
-        .mshield-docs-nav .nav-title:first-child { margin-top: 0; }
-        .mshield-docs-nav a {
-            display: block;
-            padding: 5px 10px;
-            font-size: 14px;
-            color: var(--fg);
-            text-decoration: none;
-            border-left: 2px solid transparent;
-            border-radius: 0 4px 4px 0;
-        }
-        .mshield-docs-nav a:hover { color: var(--fg); background: var(--surface-2); }
-        .mshield-docs-nav a.active { color: var(--brand); border-left-color: var(--brand); font-weight: 600; }
-
-        /* Reading column */
-        .mshield-docs-main {
-            flex: 1 1 auto;
-            padding: 32px 40px 64px;
-            min-width: 0;
-        }
-        .mshield-docs-main .mshield-docs-title {
-            font-size: 26px;
-            font-weight: 700;
-            line-height: 1.1;
-            letter-spacing: -0.02em;
-            margin: 0 0 8px;
-            color: var(--fg);
-        }
-        .mshield-docs-main .lede { font-size: 15px; color: var(--fg-2); margin: 0 0 8px; }
-        .mshield-docs-main h2:not(.mshield-docs-title) {
-            font-size: 21px;
-            font-weight: 600;
-            line-height: 1.2;
-            letter-spacing: -0.01em;
-            margin: 56px 0 12px;
-            padding-top: 12px;
-            color: var(--fg);
-        }
-        .mshield-docs-main h3 {
-            font-size: 17px;
-            font-weight: 600;
-            line-height: 1.3;
-            margin: 32px 0 8px;
-            color: var(--fg);
-        }
-        .mshield-docs-main h4 {
-            font-size: 14px;
-            font-weight: 600;
-            line-height: 1.35;
-            margin: 24px 0 6px;
-            color: var(--fg);
-        }
-        .mshield-docs-main p,
-        .mshield-docs-main li { font-size: 14px; line-height: 1.6; color: var(--fg); }
-        .mshield-docs-main a { color: var(--brand); text-decoration: none; }
-        .mshield-docs-main a:hover { text-decoration: underline; }
-        .mshield-docs-main code {
-            font-family: var(--mono);
-            font-size: 12.5px;
-            background: var(--surface-2);
-            border-radius: 4px;
-            padding: 2px 6px;
-            color: var(--fg);
-        }
-        .mshield-docs-main table {
-            width: 100%;
-            border-collapse: collapse;
-            margin: 16px 0;
-            font-size: 14px;
-        }
-        .mshield-docs-main th,
-        .mshield-docs-main td {
-            border: 1px solid var(--line);
-            padding: 8px 12px;
-            text-align: left;
-            vertical-align: top;
-            line-height: 1.5;
-        }
-        .mshield-docs-main th { background: var(--surface-2); font-weight: 600; }
-        .mshield-docs-main .default { color: var(--fg-2); white-space: nowrap; }
-
-        .mshield-docs-main .callout {
-            border: 1px solid var(--line);
-            border-left: 3px solid var(--fg-2);
-            border-radius: 6px;
-            padding: 12px 16px;
-            margin: 20px 0;
-            background: var(--surface);
-        }
-        .mshield-docs-main .callout .callout-label {
-            font-size: 12px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-            color: var(--fg-2);
-            display: block;
-            margin-bottom: 4px;
-        }
-        .mshield-docs-main .callout.important { border-left-color: var(--brand); background: var(--brand-soft); }
-        .mshield-docs-main .callout.important .callout-label { color: var(--brand); }
-        .mshield-docs-main .callout p { margin: 0; font-size: 15px; }
-
-        .mshield-docs-main .field {
-            font-weight: 600;
-        }
-        .mshield-docs-main hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
-        .mshield-docs-main ul, .mshield-docs-main ol { padding-left: 22px; }
-        .mshield-docs-main li { margin: 4px 0; }
-
-        @media screen and (max-width: 900px) {
-            .mshield-docs { flex-direction: column; gap: 0; }
-            .mshield-docs-nav {
-                position: static;
-                flex-basis: auto;
-                width: 100%;
-                border-right: 0;
-                border-bottom: 1px solid var(--line);
-                max-height: none;
-            }
-            .mshield-docs-main { padding: 24px; }
-        }
-    </style>
 
     <aside class="mshield-docs-nav">
         <div class="nav-title"><?php esc_html_e( 'Getting started', 'mighty-shield' ); ?></div>
@@ -230,8 +78,8 @@ $actions = \MightyShield\Includes\actions::CATALOG;
         <p><?php esc_html_e( 'MightyShield protects your WooCommerce store from fraudulent and automated orders. The most common is card testing, where an attacker runs many stolen cards through your checkout to find the ones that still work.', 'mighty-shield' ); ?></p>
         <p><?php esc_html_e( 'That costs you more than wasted time. Payment processors judge you on how many of your payments are declined or disputed, so a flood of bad orders can put your account under review, into reserves, or shut it down. Stopping those orders before they ever reach your processor matters as much as catching the fraud itself.', 'mighty-shield' ); ?></p>
 
-        <div class="callout important">
-            <span class="callout-label"><?php esc_html_e( 'Nothing is enforced until you say so', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout important">
+            <span class="mshield-callout-label"><?php esc_html_e( 'Nothing is enforced until you say so', 'mighty-shield' ); ?></span>
             <p><?php printf( wp_kses_post( __( 'MightyShield installs in Observe mode. It rates every order and records what it would have done, without doing it. Your existing checks carry on working exactly as before. When you are ready, turn enforcement on with the three way switch on the <a href="%s">Dashboard</a>.', 'mighty-shield' ) ), esc_url( $dashboard_url ) ); ?></p>
         </div>
 
@@ -289,8 +137,8 @@ $actions = \MightyShield\Includes\actions::CATALOG;
         <p><?php esc_html_e( 'Rejected and Banned orders never reach your payment processor, and High defaults to an action that does not either. That is what keeps spam attempts off your decline and dispute figures.', 'mighty-shield' ); ?></p>
         <p><?php esc_html_e( 'Banned has no rating range because no rating can produce it. It is reachable only when a check forces it, and three do by default: an order linked to a previous chargeback, an address on your blocklist, and a customer, phone or address on your blocklist.', 'mighty-shield' ); ?></p>
 
-        <div class="callout">
-            <span class="callout-label"><?php esc_html_e( 'Why a new customer is never Trusted', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout">
+            <span class="mshield-callout-label"><?php esc_html_e( 'Why a new customer is never Trusted', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'An order starts at 100 and spends trust as checks notice things. But an order with nothing known about the customer is capped at 94, which is Low. The top of the scale has to be earned by a clean run of past orders, because knowing nothing about someone is not the same as trusting them.', 'mighty-shield' ); ?></p>
         </div>
 
@@ -313,8 +161,8 @@ $actions = \MightyShield\Includes\actions::CATALOG;
             <li><?php printf( wp_kses_post( __( 'Check <a href="%s">Scoring</a>. It shows how often each check actually fires on your traffic. Anything firing on most of your orders is describing your customers rather than your fraudsters, so lower what it costs or switch it off.', 'mighty-shield' ) ), esc_url( $scoring_url ) ); ?></li>
             <li><?php printf( wp_kses_post( __( 'Adjust the thresholds until the risk levels match your own judgement, then set the switch on the <a href="%s">Dashboard</a> to Active.', 'mighty-shield' ) ), esc_url( $dashboard_url ) ); ?></li>
         </ol>
-        <div class="callout important">
-            <span class="callout-label"><?php esc_html_e( 'Important', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout important">
+            <span class="mshield-callout-label"><?php esc_html_e( 'Important', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'Always allowlist your own IP or account before switching protection to Active. That is what keeps you from locking yourself out of your own checkout.', 'mighty-shield' ); ?></p>
         </div>
 
@@ -332,8 +180,8 @@ $actions = \MightyShield\Includes\actions::CATALOG;
                 <?php endforeach; ?>
             </tbody>
         </table>
-        <div class="callout important">
-            <span class="callout-label"><?php esc_html_e( 'Nothing fails silently', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout important">
+            <span class="mshield-callout-label"><?php esc_html_e( 'Nothing fails silently', 'mighty-shield' ); ?></span>
             <p><?php printf( wp_kses_post( __( 'Two actions need something from your payment processor. If yours cannot do it, MightyShield does the next best thing rather than nothing: 3-D Secure verification falls back to flagging, and authorize and hold falls back to holding before payment. The <a href="%s">Payment</a> tab shows which of your processors can do what.', 'mighty-shield' ) ), esc_url( $payment_url ) ); ?></p>
         </div>
 
@@ -347,8 +195,8 @@ $actions = \MightyShield\Includes\actions::CATALOG;
             <li><strong><?php esc_html_e( 'Order Assessment.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Checks that keep firing on orders you approved, and pairs that fire together, each with a link to that check on Scoring.', 'mighty-shield' ); ?></li>
             <li><strong><?php esc_html_e( 'Top Blocked Addresses.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'The busiest offenders of the past week, with where they are and a link to their log entries.', 'mighty-shield' ); ?></li>
         </ul>
-        <div class="callout">
-            <span class="callout-label"><?php esc_html_e( 'What Observing still does', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout">
+            <span class="mshield-callout-label"><?php esc_html_e( 'What Observing still does', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'In Observing nothing is refused or held because of what MightyShield worked out. An order that trips the hidden trap field is rated Rejected, recorded as such, and still goes through — that is the point, so you can see what enforcing would have done before it does it. What still acts are your own lists: an address on your blocklist is refused, and the Store API firewall keeps whichever mode you set, because those are instructions you gave, not ratings.', 'mighty-shield' ); ?></p>
         </div>
 
@@ -392,8 +240,8 @@ $actions = \MightyShield\Includes\actions::CATALOG;
             <li><strong><?php esc_html_e( 'Force level.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Makes one check decide the outcome on its own, whatever the rating says. Use it only for things a real customer essentially cannot do, such as filling in a hidden trap field. Anything genuinely ambiguous should be left on scoring only, so the rating can weigh it against everything else.', 'mighty-shield' ); ?></li>
             <li><strong><?php esc_html_e( 'How often it fires.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Measured on your own orders over the last 30 days. This is the most useful column on the page. A check that fires on most orders is marked, and one that keeps firing on orders you approved or fires together with another says so under its name; the chips above the grid show only those. A check firing on half your orders is describing your customers, not your fraudsters.', 'mighty-shield' ); ?></li>
         </ul>
-        <div class="callout">
-            <span class="callout-label"><?php esc_html_e( 'One check gives trust back', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout">
+            <span class="mshield-callout-label"><?php esc_html_e( 'One check gives trust back', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'Known good customer has a negative cost. It is the only check that adds trust rather than spending it, and it is the only way an order can reach Trusted. A customer earns it with three or more orders, a clean history and at least two weeks on the books — so three quick purchases on a stolen card earn nothing — and loses it the moment anything connected to them goes bad. Past a real anomaly on an order it can hand back only a little, because a taken-over account is exactly a good history with something suddenly wrong.', 'mighty-shield' ); ?></p>
         </div>
 
@@ -426,13 +274,13 @@ $actions = \MightyShield\Includes\actions::CATALOG;
                 <tr><td><span class="field"><?php esc_html_e( 'New account minutes', 'mighty-shield' ); ?></span></td><td><?php esc_html_e( 'An account younger than this when it orders is treated as brand new.', 'mighty-shield' ); ?></td><td class="default">10</td></tr>
             </tbody>
         </table>
-        <div class="callout">
-            <span class="callout-label"><?php esc_html_e( 'The Payment checks answer late', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout">
+            <span class="mshield-callout-label"><?php esc_html_e( 'The Payment checks answer late', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'The checks in the Payment group — whether the billing address matched the card, whether the security code matched, whether it was a prepaid card, what your processor\'s own fraud scoring said — are the only ones that cannot run at checkout. Your payment processor is the only thing that knows the answers, and it does not answer until the payment has gone through.', 'mighty-shield' ); ?></p>
             <p><?php esc_html_e( 'They are ordinary checks in every other way: they have a trust cost you set here, and it is added to what the checkout already found rather than judged on its own. What differs is what can be done about the result. The money has moved by then, so an order that falls far enough is held before it ships rather than refused. A successful charge that failed the address and the security code is one of the strongest signs of a stolen card there is, and it costs you nothing to stop the parcel.', 'mighty-shield' ); ?></p>
         </div>
-        <div class="callout">
-            <span class="callout-label"><?php esc_html_e( 'Before you have any orders', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout">
+            <span class="mshield-callout-label"><?php esc_html_e( 'Before you have any orders', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'Until orders have been through the checkout there is nothing to measure, so how often each check fires shows a dash. It fills in on its own. You do not need to touch any of this; the defaults are sensible for a normal store.', 'mighty-shield' ); ?></p>
         </div>
 
@@ -450,8 +298,8 @@ $actions = \MightyShield\Includes\actions::CATALOG;
                 <tr><td><span class="field"><?php esc_html_e( 'Hide customer details', 'mighty-shield' ); ?></span></td><td><?php esc_html_e( 'Sends the shape of the customer\'s details rather than the details themselves, so the name, address and email never leave your site. It costs some accuracy, which is why the choice is yours.', 'mighty-shield' ); ?></td><td class="default"><?php esc_html_e( 'On', 'mighty-shield' ); ?></td></tr>
             </tbody>
         </table>
-        <div class="callout important">
-            <span class="callout-label"><?php esc_html_e( 'What is sent, and to whom', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout important">
+            <span class="mshield-callout-label"><?php esc_html_e( 'What is sent, and to whom', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'Your API key is stored in your database and is only ever sent to the provider you chose. The order details go to that provider and nowhere else. If that matters to you, turn Hide customer details on: the model then sees that an address exists and how it compares to others, but not what it says.', 'mighty-shield' ); ?></p>
         </div>
         <p><?php esc_html_e( 'Which risk levels get a review is the Send to review setting on this tab: select the levels you want a second opinion on. Elevated and High are on by default. Trusted and Low are not, because that is most of your orders and reviewing them multiplies the cost for very little.', 'mighty-shield' ); ?></p>
@@ -472,8 +320,8 @@ $actions = \MightyShield\Includes\actions::CATALOG;
             <li><strong><?php esc_html_e( 'Allowlist mode.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Refuses those endpoints to everyone who is not on your allowlist. Right for a store using the classic checkout, where customers never touch them. On a store whose checkout page uses the Checkout block, this mode steps aside for the cart and checkout endpoints, because that checkout is built on them; the rating protects them instead, and the mode still governs every other Store API route.', 'mighty-shield' ); ?></li>
             <li><strong><?php esc_html_e( 'Blocklist mode.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Refuses only addresses on your blocklist, on every route.', 'mighty-shield' ); ?></li>
         </ul>
-        <div class="callout important">
-            <span class="callout-label"><?php esc_html_e( 'If your checkout stops working', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout important">
+            <span class="mshield-callout-label"><?php esc_html_e( 'If your checkout stops working', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'MightyShield never closes the cart or the checkout on a block checkout store, whatever this setting says. If you ever see an empty cart or a checkout that will not load, look first at the Blocklist under Access and at the Logs tab for a refused address.', 'mighty-shield' ); ?></p>
         </div>
         <p><strong><?php esc_html_e( 'Block checkout protection', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'runs the checks on the block based checkout as well as the classic one. Leave it on. Every check now works the same on both, including the ones that need something from the browser, such as the checkout timer, the device check, the hidden decoy field and the bot challenge, so the same order is judged the same way whichever checkout your store uses.', 'mighty-shield' ); ?></p>
@@ -485,8 +333,8 @@ $actions = \MightyShield\Includes\actions::CATALOG;
             <li><strong><?php esc_html_e( 'Supported processors.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'The ones MightyShield was built for specifically, with what each can do and whether you have it active. Every other processor still gets the full scoring pipeline and the full response ladder.', 'mighty-shield' ); ?></li>
             <li><strong><?php esc_html_e( 'Your payment methods.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Every method currently available at your checkout, with a straight yes or no on each of the three capabilities.', 'mighty-shield' ); ?></li>
         </ul>
-        <div class="callout">
-            <span class="callout-label"><?php esc_html_e( 'Why an action can change per order', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout">
+            <span class="mshield-callout-label"><?php esc_html_e( 'Why an action can change per order', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'If a level is set to ask for 3-D Secure and the customer pays with a method that cannot, that order is flagged instead. If a level is set to authorize and hold and the method cannot reserve money, the order is held before payment instead. Nothing is skipped; something less is done, and the order note says which.', 'mighty-shield' ); ?></p>
         </div>
 
@@ -528,12 +376,12 @@ $actions = \MightyShield\Includes\actions::CATALOG;
             <li><strong><?php esc_html_e( 'Clean or Fraud.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Your verdict, and the single most valuable thing on this panel. Change it whenever you like: if a chargeback arrives six months later, mark it Fraud then, and if one turns out to be a family member using the card, mark it Clean and the penalty is taken back off.', 'mighty-shield' ); ?></li>
             <li><strong><?php esc_html_e( 'Approve and Block.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Shown on orders MightyShield is holding. What they do depends on what happened to the money, which the panel states before the buttons.', 'mighty-shield' ); ?></li>
         </ul>
-        <div class="callout important">
-            <span class="callout-label"><?php esc_html_e( 'A rating worked out afterwards is a partial one', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout important">
+            <span class="mshield-callout-label"><?php esc_html_e( 'A rating worked out afterwards is a partial one', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'About half the checks look at the visit rather than the order: whether a hidden trap field was filled in, how fast the form was completed, what the browser reported, how many orders that address placed in the previous quarter hour. None of that is kept, and re running it now would measure your own browser sitting in the admin.', 'mighty-shield' ); ?></p>
             <p><?php esc_html_e( 'So Rate order works from what is left: the address, the email, the location, the totals, and the customer\'s own history with you. That is genuinely useful, but a 90 from it is not the same statement as a 90 earned at checkout, and the panel says so wherever it shows one.', 'mighty-shield' ); ?></p>
         </div>
-        <div class="callout">
+        <div class="mshield-callout">
             <p><strong><?php esc_html_e( 'Held with the payment taken.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Approve moves the order to Processing. Block cancels it and blocks the address, then tells you to refund from the order items panel. It will not refund automatically, because that is real money moving and it should be a decision you make with the amount in front of you.', 'mighty-shield' ); ?></p>
             <p><strong><?php esc_html_e( 'Held with the payment only authorized.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'The funds are reserved on the card but not taken. Approve and Capture takes them and moves the order to Processing. Block releases the reservation, cancels the order and blocks the address, with nothing left to refund.', 'mighty-shield' ); ?></p>
             <p><strong><?php esc_html_e( 'Held before payment.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'The processor was never contacted. Approve sends the order back to Pending and gives you a link to pass to the customer so they can pay. Block cancels it. Either way nothing was charged.', 'mighty-shield' ); ?></p>
@@ -563,8 +411,8 @@ $actions = \MightyShield\Includes\actions::CATALOG;
                 <tr><td><span class="field"><?php esc_html_e( 'Refused', 'mighty-shield' ); ?></span></td><td><?php esc_html_e( 'MightyShield turned the checkout away', 'mighty-shield' ); ?></td><td><?php esc_html_e( 'A mark against, lighter than one of yours. Three of them is enough for the next attempt to be treated as a known bad address.', 'mighty-shield' ); ?></td></tr>
             </tbody>
         </table>
-        <div class="callout">
-            <span class="callout-label"><?php esc_html_e( 'Your verdict outranks everything', 'mighty-shield' ); ?></span>
+        <div class="mshield-callout">
+            <span class="mshield-callout-label"><?php esc_html_e( 'Your verdict outranks everything', 'mighty-shield' ); ?></span>
             <p><?php esc_html_e( 'Outcomes only ever get worse: an order recorded as a chargeback will not quietly go back to being fine. Your own Clean or Fraud verdict is the exception. It can be changed as often as you like, in either direction, and changing it takes back whatever the previous verdict did.', 'mighty-shield' ); ?></p>
             <p><?php esc_html_e( 'One thing does outrank your verdict, and it should: a chargeback. If you release an order and the bank later takes the money back, that is recorded against everyone connected to it, exactly as it would be on any other order. Your judgement stands until reality contradicts it.', 'mighty-shield' ); ?></p>
         </div>
@@ -594,31 +442,3 @@ $actions = \MightyShield\Includes\actions::CATALOG;
 
 </div>
 
-<script>
-( function() {
-    // Highlight the sidebar link for the section currently in view.
-    var nav = document.querySelector( '.mshield-docs-nav' );
-    if ( ! nav ) return;
-    var links    = Array.prototype.slice.call( nav.querySelectorAll( 'a' ) );
-    // Sorted by position, not by nav order. The two used to be assumed equal,
-    // and when they drifted the highlight stuck on whichever link happened to
-    // come last in the sidebar rather than the section you were reading.
-    var sections = links
-        .map( function( a ) { return document.getElementById( a.getAttribute( 'href' ).slice( 1 ) ); } )
-        .filter( Boolean )
-        .sort( function( a, b ) { return a.offsetTop - b.offsetTop; } );
-
-    function onScroll() {
-        var pos = window.scrollY + 120;
-        var current = sections[0];
-        for ( var i = 0; i < sections.length; i++ ) {
-            if ( sections[i].offsetTop <= pos ) current = sections[i];
-        }
-        links.forEach( function( a ) {
-            a.classList.toggle( 'active', current && a.getAttribute( 'href' ) === '#' + current.id );
-        } );
-    }
-    window.addEventListener( 'scroll', onScroll );
-    onScroll();
-} )();
-</script>

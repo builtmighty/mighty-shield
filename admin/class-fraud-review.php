@@ -411,17 +411,21 @@ class fraud_review {
      */
     private function render_empty() {
 
-        echo '<div class="mshield-card" style="text-align:center;padding:34px 20px">';
+        // .mshield-emptystate, not .mshield-empty: the note by that rule
+        // defines it as a sentence standing where the content would have been,
+        // and this is an icon, a headline and a paragraph. It was five inline
+        // style attributes reinventing a component that did not exist yet.
+        echo '<div class="mshield-card mshield-emptystate">';
 
-        echo '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="var(--ink-ok)" stroke-width="1.7" style="margin-bottom:10px"><path d="M12 3l8 3v6c0 4.6-3.2 8.4-8 9.6C7.2 20.4 4 16.6 4 12V6z"></path><path d="M9 12l2 2 4-4"></path></svg>';
+        echo '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.6-3.2 8.4-8 9.6C7.2 20.4 4 16.6 4 12V6z"></path><path d="M9 12l2 2 4-4"></path></svg>';
 
         printf(
-            '<div style="font-size:15px;font-weight:650;margin-bottom:4px">%s</div>',
+            '<div class="ms-title">%s</div>',
             esc_html__( 'Nothing is waiting for you', 'mighty-shield' )
         );
 
         printf(
-            '<p class="description">%s</p>',
+            '<p class="ms-desc">%s</p>',
             esc_html__( 'Orders held before payment, held after it, or flagged by a check land here. An empty queue means every one of them has been dealt with.', 'mighty-shield' )
         );
 
