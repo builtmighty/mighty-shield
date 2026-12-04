@@ -24,7 +24,7 @@ class admin_page {
      *
      * @since   1.0.0
      */
-    private const ALLOWED_TABS = [ 'dashboard', 'scoring', 'ai', 'blocking', 'payment', 'access', 'logs', 'documentation' ];
+    private const ALLOWED_TABS = [ 'dashboard', 'scoring', 'ai', 'blocking', 'payment', 'access', 'customers', 'logs', 'documentation' ];
 
     /**
      * Tabs that were merged into another one in 1.9.0.
@@ -1072,7 +1072,7 @@ class admin_page {
         // Rate the back catalogue.
         if( isset( $_POST['mshield_backfill_start'] ) && check_admin_referer( 'mshield_backfill_action' ) ) {
 
-            $days   = isset( $_POST['mshield_backfill_days'] ) ? absint( wp_unslash( $_POST['mshield_backfill_days'] ) ) : 365;
+            $days   = isset( $_POST['mshield_backfill_days'] ) ? absint( wp_unslash( $_POST['mshield_backfill_days'] ) ) : \MightyShield\Includes\backfill::DEFAULT_DAYS;
             $result = \MightyShield\Includes\backfill::start( min( 3650, $days ) );
 
             if( is_wp_error( $result ) ) {
@@ -2141,7 +2141,9 @@ class admin_page {
 
         // Not on the report and reading tabs: Payment, Logs and the manual
         // have nothing to switch, and the switch there was noise.
-        if( $nav && ! in_array( $tab, [ 'payment', 'logs', 'documentation' ], true ) ) self::render_hero( $tab );
+        // Customers is a lookup, like Logs: nothing on it is switched by the
+        // protection state.
+        if( $nav && ! in_array( $tab, [ 'payment', 'customers', 'logs', 'documentation' ], true ) ) self::render_hero( $tab );
 
     }
 
@@ -2290,9 +2292,15 @@ class admin_page {
         $key    = $enabled ? ( $enforcing ? 'active' : 'observing' ) : 'disabled';
         $states = self::protection_states();
 
-        // Observe still says "Shields are up": the individual checks really do
-        // block. What is not happening is the trust rating being acted on, and
-        // that is the only thing the meta line claims.
+        // Observing gets its own title. "Shields are up" read as "orders are
+        // being blocked", which is exactly what observing does not do with the
+        // trust rating.
+        $titles = [
+            'active'    => __( 'Shields are up', 'mighty-shield' ),
+            'observing' => __( 'Watching and learning', 'mighty-shield' ),
+            'disabled'  => __( 'Shields are down', 'mighty-shield' ),
+        ];
+
         $meta = [
             'active'    => __( 'MightyShield is actively protecting your store.', 'mighty-shield' ),
             'observing' => __( 'Trust ratings are being recorded, not enforced.', 'mighty-shield' ),
@@ -2307,9 +2315,7 @@ class admin_page {
             'enabled'   => $enabled,
             'enforcing' => $enforcing,
             'observing' => $enabled && ! $enforcing,
-            'title'     => $enabled
-                ? __( 'Shields are up', 'mighty-shield' )
-                : __( 'Shields are down', 'mighty-shield' ),
+            'title'     => $titles[ $key ],
             'meta'      => $meta[ $key ],
             'pill'      => $pill[ $key ],
             'hero'      => $hero[ $key ],
@@ -2343,6 +2349,9 @@ class admin_page {
             'blocking'  => __( 'Shielding', 'mighty-shield' ),
             'payment'   => __( 'Payment', 'mighty-shield' ),
             'access'    => __( 'Access', 'mighty-shield' ),
+            // After Access: that tab decides who may reach the store at all,
+            // this one answers why one particular customer cannot.
+            'customers' => __( 'Customers', 'mighty-shield' ),
             'logs'      => __( 'Logs', 'mighty-shield' ),
         ];
 
@@ -2565,6 +2574,8 @@ class admin_page {
             'payment'       => $o . '<rect x="2" y="5" width="20" height="14" rx="2"></rect><path d="M2 10h20"></path>' . $c,
             // A key, for Access.
             'access'        => $o . '<circle cx="7.5" cy="15.5" r="3.5"></circle><path d="M10 13L20 3M17 6l2 2M14 9l2 2"></path>' . $c,
+            // A person, for Customers.
+            'customers'     => $o . '<circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"></path>' . $c,
             'firewall'      => $o . '<path d="M3 5h18v14H3z"></path><path d="M3 10h18M9 5v5M15 10v9M6 14h12"></path>' . $c,
             'whitelist'     => $o . '<circle cx="12" cy="12" r="9"></circle><path d="M8 12l3 3 5-6"></path>' . $c,
             'blocklist'     => $o . '<circle cx="12" cy="12" r="9"></circle><path d="M6 6l12 12"></path>' . $c,

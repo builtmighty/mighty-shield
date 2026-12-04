@@ -263,6 +263,14 @@ class failed_payment_tracker {
         // breaker and emailed the merchant about an attack that was not one.
         if( $ip === '' ) return 0;
 
+        // 3.1.0: remembered on the account, so the address correction that
+        // usually follows an AVS decline is not read as a takeover. See
+        // account_guard::on_address_saved(). Before the counting below, and
+        // before its early return for approved orders: a reviewer-approved
+        // order whose card failed AVS is exactly the case this is for.
+        $user_id = (int) $order->get_user_id();
+        if( $user_id > 0 ) update_user_meta( $user_id, '_mshield_last_decline', time() );
+
         // A charge id already counted. Stripe redelivers a webhook until it is
         // acknowledged, and a retried delivery is not a second decline.
         // is_array, not a cast: an absent meta comes back as '' and (array) ''
@@ -283,6 +291,22 @@ class failed_payment_tracker {
 
             $order->update_meta_data( '_mshield_decline_refs', $seen );
             $order->save();
+
+        }
+
+        // 3.1.0: an order a reviewer has already marked Clean -- approved in
+        // review, or released for payment -- is a customer a person vouched
+        // for, paying for the order they were vouched for. Their card being
+        // declined there is between them and their bank (an AVS mismatch on
+        // an APO address, the processor's own fraud filter), not a card
+        // tester. Counting it fed the mailbox counter, and the customer's next
+        // checkout was refused for "recent declines" on the very order staff
+        // had approved. Logged, so the merchant still sees it; not counted.
+        if( outcomes::verdict( $order ) === 'clean' ) {
+
+            db::log_event( $ip, 'payment_failed', 'flagged', "Failed payment #{$order_id} on an order a reviewer approved (not counted against the customer)", '', $order_id, db::log_trust( $order ) );
+
+            return 0;
 
         }
 

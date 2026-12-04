@@ -32,10 +32,10 @@ $mshield_labels = [
 setup_wizard::form_open( 'challenge' );
 ?>
 
-<h1 class="mshield-setup-title"><?php esc_html_e( 'Turn away the bots before they reach checkout', 'mighty-shield' ); ?></h1>
+<h1 class="mshield-setup-title"><?php esc_html_e( 'Keep bots out of checkout', 'mighty-shield' ); ?></h1>
 
 <p class="mshield-setup-lede">
-    <?php esc_html_e( 'Card testing is someone running stolen card numbers through your checkout to find the ones that still work. It is automated, it is the most common thing that happens to a small store, and a bot challenge stops most of it for free.', 'mighty-shield' ); ?>
+    <?php esc_html_e( 'Scammers and hackers can run stolen credit cards through checkout in order to test them. Generally, this is done via bots running through a list. A simple bot challenge stops it for free.', 'mighty-shield' ); ?>
 </p>
 
 <p class="mshield-hint">

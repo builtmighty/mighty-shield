@@ -835,7 +835,13 @@ class ai_reviewer {
             if( (int) $row['chargeback_count'] > 0 ) $bad[] = sprintf( '%d chargeback(s)', (int) $row['chargeback_count'] );
             if( (int) $row['denied_count'] > 0 )     $bad[] = sprintf( '%d denied in review', (int) $row['denied_count'] );
             if( (int) $row['refund_count'] > 0 )     $bad[] = sprintf( '%d refunded', (int) $row['refund_count'] );
-            if( $refused > 0 )                       $bad[] = sprintf( '%d checkout(s) refused before an order existed', $refused );
+            // Only refusals that still count. They fade (3.1.0), and they are
+            // the plugin's own decisions rather than anybody's verdict -- said
+            // so, because a model handed "refused 12 times" as evidence drags
+            // the score down, which is a refusal, which is the loop.
+            if( $refused > 0 && entities::refusal_penalty( $row ) > 0 ) {
+                $bad[] = sprintf( '%d recent checkout(s) refused automatically by this plugin before an order existed (not a reviewer\'s verdict)', $refused );
+            }
 
             if( $paid <= 0 && empty( $bad ) ) continue;
 
@@ -849,6 +855,15 @@ class ai_reviewer {
 
             $lines[] = $line;
 
+        }
+
+        // A reviewer's word outranks the arithmetic above: say so plainly.
+        $pass = entities::active_pass( $identities );
+        if( $pass ) {
+            $lines[] = sprintf(
+                'A human reviewer marked this customer as trusted until %s after checking them.',
+                gmdate( 'Y-m-d', (int) $pass['until'] )
+            );
         }
 
         return empty( $lines ) ? '' : implode( "\n", $lines ) . "\n";

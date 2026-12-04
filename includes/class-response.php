@@ -151,10 +151,17 @@ class response {
      */
     public static function refusal_messages() {
 
+        // 3.1.0. These used to send the customer off to try another card,
+        // check their details and try again, or ring their bank. A real
+        // customer did exactly that, and each attempt was refused and counted
+        // against them, so the advice dug the hole deeper -- and the bank had
+        // declined nothing. They still vary and still say nothing about why;
+        // what changed is where they point: at the store, which is the only
+        // party that can actually help.
         return [
-            __( 'We were unable to process your payment. Please try a different payment method or contact your bank.', 'mighty-shield' ),
-            __( 'Your payment could not be authorized. Please check your details and try again.', 'mighty-shield' ),
-            __( 'This transaction was declined. Please contact your card issuer for more information.', 'mighty-shield' ),
+            __( 'We were unable to complete your order. Please contact us and we will help you finish it.', 'mighty-shield' ),
+            __( 'Your order could not be placed online. Please get in touch with us before trying again, and we will sort it out with you.', 'mighty-shield' ),
+            __( 'This order could not be completed. Please contact us so we can help you place it.', 'mighty-shield' ),
         ];
 
     }

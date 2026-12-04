@@ -1030,7 +1030,7 @@ class signals {
 
             'phone_area_mismatch' => [
                 'label' => __( 'US phone area code is from a different state', 'mighty-shield' ),
-                'desc'  => __( 'The number belongs to a state the order has nothing to do with. Weak on its own: mobile numbers follow people when they move.', 'mighty-shield' ),
+                'desc'  => __( 'The number belongs to a state the order has nothing to do with: neither the billing nor the delivery state. Weak on its own: mobile numbers follow people when they move. Only North American numbers are checked, and military (APO/FPO) addresses never count.', 'mighty-shield' ),
             ],
 
             'phone_voip' => [

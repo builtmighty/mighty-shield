@@ -131,11 +131,26 @@ class adapter_skyverge implements gateway_adapter {
         $code = strtoupper( trim( $code ) );
         if( $code === '' ) return 'unavailable';
 
-        // Y/X/D/M: address and postcode both matched. Z/W/P: postcode matched.
-        if( \in_array( $code[0], [ 'Y', 'X', 'D', 'M', 'Z', 'W', 'P' ], true ) ) return 'pass';
+        // Square reports words, not network letters, and AVS_ACCEPTED would
+        // otherwise be read by its first letter as an A.
+        $word = self::status_word( $code, 'AVS_' );
+        if( $word !== null ) return $word;
 
-        // A/B: address matched, postcode did NOT. N: neither matched.
-        if( \in_array( $code[0], [ 'A', 'B', 'N', 'C' ], true ) ) return 'fail';
+        // Y/X/D/M: address and postcode both matched. Z/W: postcode matched.
+        if( \in_array( $code[0], [ 'Y', 'X', 'D', 'M', 'Z', 'W' ], true ) ) return 'pass';
+
+        // A: address matched, postcode did NOT. N: neither matched.
+        //
+        // 3.1.0: B, C and P are no longer here. They do not mean the same
+        // thing on every processor, and on none of them do they mean "the
+        // postcode was wrong". On Authorize.Net B is "address not provided"
+        // and P is "AVS not applicable"; on the Visa scale B, C and P are an
+        // international card whose address the issuer could not compare
+        // because the formats differ. Read as failures, they charged
+        // card_avs_fail to foreign cards -- a Mexican customer's AmEx among
+        // them -- for a check that was never run. Unknown is the honest
+        // answer, and unknown costs nothing.
+        if( \in_array( $code[0], [ 'A', 'N' ], true ) ) return 'fail';
 
         return 'unavailable';
 
@@ -154,11 +169,40 @@ class adapter_skyverge implements gateway_adapter {
         $code = strtoupper( trim( $code ) );
         if( $code === '' ) return 'unavailable';
 
-        // A/B/Y/X/D/M: street matched.
-        if( \in_array( $code[0], [ 'A', 'B', 'Y', 'X', 'D', 'M' ], true ) ) return 'pass';
+        // Square reports words, not network letters, and AVS_ACCEPTED would
+        // otherwise be read by its first letter as an A.
+        $word = self::status_word( $code, 'AVS_' );
+        if( $word !== null ) return $word;
 
-        // Z/W/P: postcode matched but street did not. N/C: neither.
-        if( \in_array( $code[0], [ 'Z', 'W', 'P', 'N', 'C' ], true ) ) return 'fail';
+        // A/Y/X/D/M: street matched.
+        if( \in_array( $code[0], [ 'A', 'Y', 'X', 'D', 'M' ], true ) ) return 'pass';
+
+        // Z/W: postcode matched but street did not. N: neither. B, C and P
+        // are unknown, for the reasons in avs_to_check().
+        if( \in_array( $code[0], [ 'Z', 'W', 'N' ], true ) ) return 'fail';
+
+        return 'unavailable';
+
+    }
+
+    /**
+     * A Square-style status word -- AVS_ACCEPTED, CVV_REJECTED, AVS_NOT_CHECKED
+     * -- as a verdict, or null when the code is not one.
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $code   Upper-cased.
+     * @param   string  $prefix AVS_ or CVV_.
+     * @return  string|null
+     */
+    private static function status_word( $code, $prefix ) {
+
+        if( strpos( $code, $prefix ) !== 0 ) return null;
+
+        $rest = substr( $code, strlen( $prefix ) );
+
+        if( $rest === 'ACCEPTED' ) return 'pass';
+        if( $rest === 'REJECTED' ) return 'fail';
 
         return 'unavailable';
 
@@ -176,6 +220,9 @@ class adapter_skyverge implements gateway_adapter {
 
         $code = strtoupper( trim( $code ) );
         if( $code === '' ) return 'unavailable';
+
+        $word = self::status_word( $code, 'CVV_' );
+        if( $word !== null ) return $word;
 
         if( $code[0] === 'M' ) return 'pass';   // Matched.
         if( $code[0] === 'N' ) return 'fail';   // Did not match.

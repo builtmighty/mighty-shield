@@ -74,7 +74,7 @@ class backfill {
      *
      * @since   3.0.0
      */
-    const DEFAULT_DAYS = 365;
+    const DEFAULT_DAYS = 1095;
 
     /**
      * Register the batch handler.
@@ -303,6 +303,96 @@ class backfill {
         update_option( self::STATE, $state, false );
 
         self::schedule();
+
+    }
+
+    /**
+     * How many of a returning customer's past orders a checkout will link.
+     *
+     * @since   3.1.0
+     */
+    const CATCH_UP_ORDERS = 10;
+
+    /**
+     * Link a returning customer's past orders, at their checkout.
+     *
+     * The bulk pass reaches back a fixed window, and a store's regulars are
+     * not all inside it: a customer whose last order was fourteen months ago
+     * arrived as a stranger, with no paid orders and no age, and was scored
+     * as one -- two of the customers this release was written for were
+     * exactly that. Stores that ran the pass before the window grew will
+     * never run it again either. So the checkout asks once: if this mailbox
+     * has no paid history on record, look for completed and refunded orders
+     * under the email and link them, the same way the bulk pass does.
+     *
+     * Cheap on purpose. No re-rate (that is fifty lookups an order), only
+     * the identity links, the paid count and the outcome the store reached --
+     * all three safe to repeat. Asked once a day per mailbox, so a customer
+     * retrying does not repeat the search.
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $email  Billing email as typed.
+     * @return  int     Past orders linked.
+     */
+    public static function catch_up_customer( $email ) {
+
+        $email = strtolower( trim( (string) $email ) );
+        if( $email === '' || ! is_email( $email ) || ! function_exists( 'wc_get_orders' ) ) return 0;
+
+        $root = entities::normalize( 'email_root', $email );
+        if( $root === '' ) return 0;
+
+        $guard = 'mshield_catchup_' . md5( $root );
+        if( get_transient( $guard ) ) return 0;
+        set_transient( $guard, 1, DAY_IN_SECONDS );
+
+        // Already known as a paying customer: nothing to find.
+        $rows = entities::get_many( [ 'email' => entities::normalize( 'email', $email ), 'email_root' => $root ] );
+        foreach( $rows as $row ) {
+            if( (int) $row['order_count'] > 0 || (int) $row['approved_count'] > 0 ) return 0;
+        }
+
+        $orders = wc_get_orders( [
+            'type'          => 'shop_order',
+            'billing_email' => $email,
+            'status'        => [ 'wc-completed', 'wc-refunded' ],
+            'limit'         => self::CATCH_UP_ORDERS,
+            'orderby'       => 'date',
+            'order'         => 'DESC',
+        ] );
+
+        if( empty( $orders ) || ! is_array( $orders ) ) return 0;
+
+        if( ! class_exists( '\MightyShield\Protection\outcomes' ) ) {
+            require_once MSHIELD_PATH . 'protection/class-outcomes.php';
+        }
+
+        $linked = 0;
+
+        foreach( $orders as $order ) {
+
+            if( ! is_a( $order, 'WC_Order' ) ) continue;
+
+            $identities = entities::for_order( $order );
+            if( empty( $identities ) ) continue;
+
+            $placed = $order->get_date_created();
+            entities::record( $identities, $order->get_id(), $placed ? gmdate( 'Y-m-d H:i:s', $placed->getTimestamp() ) : null );
+
+            if( entities::order_is_paid( $order ) ) entities::count_paid( $order );
+
+            \MightyShield\Protection\outcomes::record( $order, $order->get_status() === 'refunded' ? 'refunded' : 'approved' );
+
+            $linked++;
+
+        }
+
+        if( $linked > 0 ) {
+            db::log_event( ip_utils::get_client_ip(), 'risk_engine', 'flagged', sprintf( 'Returning customer: linked %d earlier order(s) found under their email', $linked ) );
+        }
+
+        return $linked;
 
     }
 

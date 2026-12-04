@@ -741,6 +741,99 @@ class captcha {
 
         if( isset( $seen[ $surface ] ) ) return $seen[ $surface ];
 
+        $verdict = self::judge_surface( $surface, $token, $shown );
+
+        // 3.1.0: a checkout retry after a refusal. The widget is reset when
+        // an attempt fails, and a customer who presses Place order again
+        // before it has re-solved sends an empty or spent token -- which
+        // scored captcha_unverified on exactly the retry the refusal asked
+        // for, nudging a borderline customer further under. A shopper who
+        // passed on the refused attempt gets that one retry on credit.
+        // Only an unconfirmed answer is covered; a judged failure never is.
+        if( $surface === 'checkout' ) {
+            if( $verdict === self::PASSED ) {
+                self::$checkout_passed = true;
+            } elseif( self::is_unconfirmed( $verdict ) && self::use_retry_credit() ) {
+                self::$checkout_passed = true;
+                $verdict               = self::PASSED;
+            }
+        }
+
+        return $seen[ $surface ] = $verdict;
+
+    }
+
+    /**
+     * Whether the challenge was passed on this request's checkout.
+     *
+     * @since   3.1.0
+     *
+     * @var     bool
+     */
+    private static $checkout_passed = false;
+
+    /**
+     * How long a retry credit lasts.
+     *
+     * @since   3.1.0
+     */
+    const RETRY_CREDIT_TTL = 15 * MINUTE_IN_SECONDS;
+
+    /**
+     * This checkout attempt was refused: let the next one through the
+     * challenge if this one passed it.
+     *
+     * Called by the risk recorder when it refuses. Session-bound and single
+     * use, so it covers the customer's own retry and nothing else.
+     *
+     * @since   3.1.0
+     */
+    public static function allow_retry() {
+
+        if( ! self::$checkout_passed ) return;
+        if( ! function_exists( 'WC' ) || ! WC()->session || ! method_exists( WC()->session, 'set' ) ) return;
+
+        WC()->session->set( 'mshield_cap_retry', time() );
+
+    }
+
+    /**
+     * Spend a retry credit, if there is a live one.
+     *
+     * @since   3.1.0
+     *
+     * @return  bool
+     */
+    private static function use_retry_credit() {
+
+        if( ! function_exists( 'WC' ) || ! WC()->session || ! method_exists( WC()->session, 'get' ) ) return false;
+
+        $at = (int) WC()->session->get( 'mshield_cap_retry' );
+        if( $at <= 0 ) return false;
+
+        WC()->session->set( 'mshield_cap_retry', 0 );
+
+        return ( time() - $at ) <= self::RETRY_CREDIT_TTL;
+
+    }
+
+    /**
+     * The provider's verdict on this request, for one surface, before any
+     * retry credit.
+     *
+     * @since   3.1.0   Split out of assess_surface().
+     *
+     * @param   string  $surface
+     * @param   string|null $token
+     * @param   bool|null   $shown
+     * @return  string
+     */
+    private static function judge_surface( $surface, $token = null, $shown = null ) {
+
+        static $seen = [];
+
+        if( isset( $seen[ $surface ] ) ) return $seen[ $surface ];
+
         if( ! self::is_ready() ) return $seen[ $surface ] = self::PASSED;
 
         if( $token === null ) {

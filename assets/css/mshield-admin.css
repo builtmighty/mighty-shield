@@ -494,6 +494,15 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-logrow .ms-ip       { font-size:var(--text-md); }
 .mshield-logrow .ms-endpoint { font-size:var(--text-base); color:var(--fg-2); }
 .mshield-logrow .mshield-pill { justify-self:start; }
+/* A reason can now run to the whole list of signals; keep the row short and
+ * leave the full text to the detail drawer. */
+.mshield-logrow .ms-reason {
+    display:-webkit-box;
+    -webkit-box-orient:vertical;
+    -webkit-line-clamp:3;
+    line-clamp:3;
+    overflow:hidden;
+}
 .mshield-logfoot { display:flex; align-items:center; gap:var(--sp-5); padding:11px var(--sp-8); border-top:1px solid var(--line); background:var(--surface-2); font-size:var(--text-md); color:var(--fg-2); }
 
 /* ---------- Info banner ---------- */
@@ -583,7 +592,24 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-setup-idea strong { display:block; font-size:var(--text-xl); margin-bottom:3px; }
 .mshield-setup-idea p { margin:0; font-size:var(--text-lg); color:var(--fg-2); line-height:1.55; }
 
-.mshield-setup-ladder { display:flex; flex-wrap:wrap; gap:7px; margin:0 0 var(--sp-10); }
+/* Six equal columns across the full width, one per level, in ladder order. */
+.mshield-setup-ladder {
+    display:grid; grid-template-columns:repeat(6, minmax(0, 1fr));
+    gap:7px; margin:0 0 var(--sp-10);
+}
+.mshield-setup-ladder .mshield-pill { justify-content:center; }
+/* Each level its own colour. Text comes from the .s-<level> ramp; the tint is
+   the matching mark colour mixed down, so no new colour values. Banned is
+   filled solid to set it apart from Rejected, which shares its hue. */
+.mshield-setup-ladder .mshield-pill.s-trusted  { background:color-mix(in srgb, var(--ok) 11%, transparent); }
+.mshield-setup-ladder .mshield-pill.s-low      { background:color-mix(in srgb, var(--lime) 13%, transparent); }
+.mshield-setup-ladder .mshield-pill.s-elevated { background:color-mix(in srgb, var(--warn) 14%, transparent); }
+.mshield-setup-ladder .mshield-pill.s-high     { background:color-mix(in srgb, var(--orange) 13%, transparent); }
+.mshield-setup-ladder .mshield-pill.s-rejected { background:color-mix(in srgb, var(--danger) 10%, transparent); }
+.mshield-setup-ladder .mshield-pill.s-banned   { background:var(--ink-danger); color:var(--surface); }
+@media (max-width: 782px) {
+    .mshield-setup-ladder { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+}
 
 .mshield-setup-blurbs { margin:13px 0 var(--sp-9); }
 /* --text-base, not --text-xs: a hint was 11px, below WordPress admin's own
@@ -599,15 +625,27 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
    attribute -- the money line and the fallback note on Shielding -- showed
    anyway. */
 .mshield-app [hidden] { display:none !important; }
-.mshield-setup-blurbs .mshield-hint { margin:0 0 7px; line-height:1.5; }
+
+/* Scoring and protection steps: three choices as equal columns across the
+   full width, each button with its description card directly beneath it. */
+.mshield-setup-choices .mshield-radios,
+.mshield-setup-choices .mshield-setup-blurbs {
+    display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:var(--sp-6);
+}
+.mshield-setup-choices .mshield-radio { justify-content:center; }
+.mshield-setup-choices .ms-choice-card {
+    background:var(--surface-2); border:1px solid var(--line); border-radius:var(--radius-lg);
+    padding:var(--sp-8) var(--sp-9);
+}
+.mshield-setup-choices .ms-choice-card strong { display:block; font-size:var(--text-lg); color:var(--fg); margin:0 0 var(--sp-3); }
+.mshield-setup-choices .ms-choice-card p { margin:0; font-size:var(--text-base); color:var(--fg-2); line-height:1.5; }
+@media (max-width: 782px) {
+    .mshield-setup-choices .mshield-setup-blurbs { grid-template-columns:minmax(0, 1fr); }
+}
 
 .mshield-app .mshield-setup-summary { width:100%; }
 .mshield-app .mshield-setup-summary th { width:170px; text-align:left; font-weight:600; }
 .mshield-app .mshield-setup-summary .ms-where { text-align:right; }
-
-.mshield-setup-extras { margin:11px 0 0; padding:0; list-style:none; }
-.mshield-setup-extras li { margin:0 0 9px; font-size:var(--text-lg); color:var(--fg-2); line-height:1.55; }
-.mshield-setup-extras strong { color:var(--fg); }
 
 /* The footer. Back on the left, the commitment on the right, and the two ways
    out sitting quietly between them. */
@@ -715,7 +753,11 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 /* Form controls inside settings views. */
 .mshield-app .form-table th { color:var(--fg); }
 .mshield-app .form-table td { color:var(--fg); }
+/* email and tel are listed so the Customers lookup's fields match the rest:
+   without them WordPress's own input styles won and they kept its corners. */
 .mshield-app input[type="text"],
+.mshield-app input[type="email"],
+.mshield-app input[type="tel"],
 .mshield-app input[type="number"],
 .mshield-app input[type="password"],
 .mshield-app textarea,
@@ -723,6 +765,8 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
     border-radius:var(--radius-md); border:1px solid var(--line); background:var(--surface); color:var(--fg);
 }
 .mshield-app input[type="text"]:focus,
+.mshield-app input[type="email"]:focus,
+.mshield-app input[type="tel"]:focus,
 .mshield-app input[type="number"]:focus,
 .mshield-app input[type="password"]:focus,
 .mshield-app textarea:focus,
@@ -805,6 +849,10 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-app .mshield-supcard .ms-plugin-name {
     font-size:var(--text-md); color:var(--fg); line-height:1.4; min-width:0;
 }
+/* The name links to the plugin's page: brand colour so it reads as a link,
+   underlined on hover like the plugin's other links. */
+.mshield-app .mshield-supcard a.ms-plugin-name { color:var(--brand); text-decoration:none; }
+.mshield-app .mshield-supcard a.ms-plugin-name:hover { text-decoration:underline; }
 /* Only shown when a processor has plugins we are not reading from. */
 .mshield-app .mshield-supcard .ms-others {
     display:flex; align-items:center; gap:var(--sp-2); width:100%;
@@ -1156,6 +1204,7 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
     display:flex; gap:7px; align-items:center; margin-top:9px; color:var(--fg-2);
 }
 
+.mshield-orderbox .ms-standing,
 .mshield-orderbox .ms-verdict,
 .mshield-orderbox .ms-decide {
     margin-top:var(--sp-7); padding-top:13px; border-top:1px solid var(--line);
@@ -1697,4 +1746,75 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
         max-height: none;
     }
     .mshield-docs-main { padding: var(--sp-11); }
+}
+
+/* ---- Customer standing (3.1.0) ----
+   The Customers tab and the order panel's "Customer" block. Everything here
+   reads from the ladders above; there is no new literal in this section. */
+
+/* Order panel: what the customer carries into their next checkout. */
+.mshield-orderbox .ms-standing-pills { display:flex; flex-wrap:wrap; gap:var(--sp-3); margin:0 0 var(--sp-5); }
+
+/* Order panel: earlier attempts on a reused pending order, collapsed. */
+.mshield-orderbox .ms-attempts { margin:0 0 var(--sp-6); }
+.mshield-orderbox .ms-attempts > summary {
+    cursor:pointer; font-size:var(--text-sm); font-weight:600; color:var(--fg-2);
+}
+.mshield-orderbox .ms-attempts > summary:hover { color:var(--fg); }
+.mshield-orderbox .ms-attempts .ms-attempt-head {
+    margin:var(--sp-5) 0 var(--sp-2); font-size:var(--text-sm); color:var(--fg-2);
+}
+.mshield-orderbox .ms-attempts .ms-reasons { margin-bottom:0; }
+
+/* The headline: one pill for the verdict, then who this is. */
+.mshield-standing { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-4) var(--sp-6); margin-bottom:var(--sp-4); }
+.mshield-app .mshield-standing .mshield-card-title { margin:0; overflow-wrap:anywhere; }
+.mshield-standing .ms-account { font-size:var(--text-md); color:var(--fg-2); }
+
+/* Findings: one line per thing holding a customer back, worst first. The mark
+   carries the tone; the words carry the meaning, so the list still reads in
+   forced-colours mode where the mark is lost. */
+.mshield-findings { list-style:none; margin:var(--sp-8) 0 0; padding:0; border-top:1px solid var(--line-2); }
+.mshield-findings > li {
+    display:flex; align-items:flex-start; gap:var(--sp-6); margin:0;
+    padding:var(--sp-6) var(--sp-2); border-bottom:1px solid var(--line-2);
+}
+.mshield-findings > li:last-child { border-bottom:0; }
+.mshield-findings .ms-mark {
+    flex:none; width:var(--sp-4); height:var(--sp-4); margin-top:var(--sp-3);
+    border-radius:var(--radius-round); background:var(--fg-3);
+}
+.mshield-findings .is-danger .ms-mark { background:var(--danger); }
+.mshield-findings .is-warn   .ms-mark { background:var(--warn); }
+.mshield-findings .is-ok     .ms-mark { background:var(--ok); }
+.mshield-findings .is-info   .ms-mark { background:var(--brand); }
+.mshield-findings .ms-body { flex:1; min-width:0; }
+.mshield-findings .ms-what { display:block; font-size:var(--text-lg); font-weight:600; color:var(--fg); }
+.mshield-findings .ms-detail { display:block; margin-top:var(--sp-1); font-size:var(--text-md); line-height:1.55; color:var(--fg-2); }
+.mshield-findings .ms-cost { flex:none; font-family:var(--mono); font-size:var(--text-base); color:var(--fg-2); white-space:nowrap; }
+.mshield-findings .is-danger .ms-cost { color:var(--ink-danger); }
+.mshield-findings .is-warn   .ms-cost { color:var(--ink-warn); }
+.mshield-findings .is-ok     .ms-cost { color:var(--ink-ok); }
+
+/* Actions: what it does on the left, the control on the right. */
+.mshield-actionrows { border-top:1px solid var(--line-2); }
+.mshield-actionrow {
+    display:flex; align-items:center; gap:var(--sp-8) var(--sp-11);
+    padding:var(--sp-7) 0; border-bottom:1px solid var(--line-2);
+}
+.mshield-actionrow:last-child { border-bottom:0; padding-bottom:0; }
+.mshield-actionrow .ms-body { flex:1; min-width:0; }
+.mshield-actionrow .ms-what { display:block; font-size:var(--text-lg); font-weight:600; color:var(--fg); }
+.mshield-actionrow .ms-detail { display:block; margin-top:var(--sp-1); font-size:var(--text-md); line-height:1.55; color:var(--fg-2); max-width:72ch; }
+.mshield-actionrow form { flex:none; display:flex; align-items:center; gap:var(--sp-4); margin:0; }
+
+/* Tables on the Customers tab. */
+.mshield-app .mshield-cell-label { display:block; margin-bottom:var(--sp-1); font-size:var(--text-base); color:var(--fg-2); }
+.mshield-app .mshield-customer .mshield-table code { overflow-wrap:anywhere; }
+.mshield-app .mshield-attempts td:last-child { min-width:0; overflow-wrap:anywhere; }
+.mshield-app p.mshield-card-foot { margin:0; padding:var(--sp-7) var(--sp-9); border-top:1px solid var(--line-2); }
+
+@media screen and (max-width:782px) {
+    .mshield-actionrow { flex-direction:column; align-items:stretch; }
+    .mshield-actionrow form { flex-wrap:wrap; }
 }

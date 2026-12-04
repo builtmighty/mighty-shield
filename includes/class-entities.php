@@ -139,6 +139,74 @@ class entities {
     const TRUST_MIN_AGE = 1209600;
 
     /**
+     * How long a refusal takes to lose half its weight, in seconds.
+     *
+     * A refusal is the plugin's own arithmetic, not anybody's finding, and it
+     * used to be permanent: -10 written into reputation forever, with every
+     * retry moving last_seen so the row was never pruned either. A customer
+     * refused four times on one bad evening was "poor history" for good, and
+     * "poor history" alone is enough to refuse the next attempt -- which
+     * costs another -10. That loop is what this breaks.
+     *
+     * A week. Three refusals (30 points, just past BAD_REPUTATION) are under
+     * the line within days; a sustained attack keeps adding faster than this
+     * takes away, so it stays refused for as long as it keeps coming.
+     * Filterable as mshield_refusal_half_life.
+     *
+     * @since   3.1.0
+     */
+    const REFUSAL_HALF_LIFE = 7 * DAY_IN_SECONDS;
+
+    /**
+     * Refusals of one identity inside this window count once.
+     *
+     * A real person refused at checkout tries again -- the message they are
+     * shown tells them to -- and five attempts in ten minutes are one
+     * customer having one bad experience, not five pieces of evidence. A
+     * script trying fifty cards in an hour is still one, which costs nothing:
+     * it is refused on the rest of its signals regardless, and the hour after
+     * it counts again.
+     *
+     * @since   3.1.0
+     */
+    const REFUSAL_WINDOW = HOUR_IN_SECONDS;
+
+    /**
+     * The most refusal debt one identity can carry.
+     *
+     * The same bound as the reputation floor, for the same reason: past it,
+     * nothing reads the difference, and a reviewer clearing it should not be
+     * clearing a number that implies more than it means.
+     *
+     * @since   3.1.0
+     */
+    const REFUSAL_DEBT_CAP = 200.0;
+
+    /**
+     * Identities a trusted-customer pass is written to.
+     *
+     * The ones that name a person and that a shopper types. Never a network
+     * or an address: a pass on a /24 or an apartment building would vouch for
+     * strangers. The card is not here because it is not known before payment,
+     * which is exactly when the pass has to be read.
+     *
+     * @since   3.1.0
+     */
+    const PASS_TYPES = [ 'email', 'email_root', 'phone' ];
+
+    /**
+     * Identities a reviewer's "clear history" is applied to.
+     *
+     * Everything that belongs to the customer rather than to their network.
+     * The /24 is deliberately missing: one customer behind a carrier NAT or
+     * iCloud Private Relay does not get to wipe the refusals of the bots that
+     * share it.
+     *
+     * @since   3.1.0
+     */
+    const FORGIVE_TYPES = [ 'email', 'email_root', 'phone', 'address', 'device', 'card_fp' ];
+
+    /**
      * Hash a value for storage.
      *
      * The salt is per-site by default, so two MightyShield installs produce
@@ -395,7 +463,7 @@ class entities {
             'address'    => $street !== '' ? $address : '',
             // The address the recorder resolved, not the header WooCommerce
             // copied; the latter is whatever the shopper said it was.
-            'ip_block'   => ip_utils::order_ip( $order ),
+            'ip_block'   => self::network_of( ip_utils::order_ip( $order ) ),
             // The laptop. Recorded by the risk recorder from the collector's
             // signature; empty on orders that carried no payload. Inside the
             // checkout request the signature is already known before the
@@ -461,7 +529,7 @@ class entities {
             'email_root' => $email,
             'phone'      => $data['billing_phone'] ?? '',
             'address'    => $street !== '' ? $address : '',
-            'ip_block'   => ip_utils::get_client_ip(),
+            'ip_block'   => self::network_of( ip_utils::get_client_ip() ),
             // The one identity that survives a fraudster rotating everything
             // else. It was declared, labelled and never once recorded.
             'device'     => class_exists( '\MightyShield\Protection\device_fingerprint' )
@@ -470,6 +538,27 @@ class entities {
         ];
 
         return self::normalize_set( $raw );
+
+    }
+
+    /**
+     * The address to file as the shopper's network, or '' for none.
+     *
+     * A relay exit (iCloud Private Relay, Cloudflare WARP) is not anyone's
+     * network: it is shared with everyone else on the relay. Filing it meant
+     * a bot's refusals there were charged to every real shopper who came
+     * through it after, and one refusal-heavy /48 marked each of them
+     * "shared with a run of refused orders". Leaving it out of the set means
+     * nothing is recorded against it and nothing already recorded is read.
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $ip
+     * @return  string
+     */
+    private static function network_of( $ip ) {
+
+        return ip_utils::is_shared_egress( $ip ) ? '' : (string) $ip;
 
     }
 
@@ -891,29 +980,50 @@ class entities {
     /**
      * Record that a checkout was refused, against the identities behind it.
      *
-     * The other half of the learning loop, and it did not exist. Every write in
-     * this class took an order id, and a refusal happens before an order does —
-     * so the graph only ever learned from checkouts that were allowed through.
-     * An attacker refused fifty times arrived at the fifty-first with no
-     * history at all, which is the one case where history would have been
-     * worth the most.
+     * The other half of the learning loop. Every other write in this class
+     * takes an order id, and a refusal happens before an order does -- so
+     * without this the graph only ever learned from checkouts it let
+     * through, and an attacker refused fifty times arrived at the fifty-first
+     * with no history at all.
      *
-     * Deliberately its own outcome rather than a `denied`. A denial is a person
-     * looking at an order and saying no; a refusal is the plugin's own
-     * arithmetic. Keeping them apart means a human's judgement still outranks a
-     * heuristic, and lets one refusal cost less than one denial — at -10, three
-     * refusals cross BAD_REPUTATION and the fourth attempt trips
-     * entity_linked_bad, while a single one decides nothing.
+     * Deliberately its own outcome rather than a `denied`: a denial is a
+     * person looking at an order and saying no; a refusal is the plugin's own
+     * arithmetic. Keeping them apart means a human's judgement still outranks
+     * a heuristic.
+     *
+     * Since 3.1.0 a refusal no longer touches reputation. It was -10 written
+     * there for good, and that made it self-sustaining: three refusals crossed
+     * BAD_REPUTATION, "poor history" alone was nearly enough to refuse the
+     * fourth attempt, the fourth added another -10, and nothing ever took any
+     * of it away. A real customer refused on one bad evening was locked out
+     * for as long as they kept trying. Now:
+     *
+     *   - the penalty is a debt of its own, in refusal_debt, that halves every
+     *     REFUSAL_HALF_LIFE (see refusal_penalty());
+     *   - refusals of one identity inside REFUSAL_WINDOW count once, so a
+     *     shopper doing exactly what the refusal message told them to -- try
+     *     again -- is not charged for each attempt;
+     *   - reputation means outcomes again, so a reviewer's verdict is no
+     *     longer outvoted by the plugin's own refusals.
+     *
+     * refused_count counts the refusals that were charged, not the attempts.
+     * The attempts are in the log.
      *
      * There is no order to link to, so nothing is linked. That leaves these
      * rows unlinked and therefore prunable, which is correct: a bot's
-     * throwaway address should not be kept forever, and db::prune_entities()
-     * keeps anything with a refusal on it for the full retention window before
-     * letting it go.
+     * throwaway address should not be kept forever.
+     *
+     * One statement per identity. Every expression in the UPDATE list reads
+     * the row's OLD refused_at, because refused_at is assigned last -- which
+     * is also what MariaDB's SIMULTANEOUS_ASSIGNMENT mode gives, so the result
+     * is the same under either evaluation order.
      *
      * @since   2.2.0
+     * @since   3.1.0 A decaying debt rather than a permanent reputation hit,
+     *                and one charge per identity per hour.
      *
-     * @param   array   $set    type => normalized value, from for_checkout().
+     * @param   array       $set    type => normalized value, from for_checkout().
+     * @param   float|null  $weight Penalty for this refusal; the default when null.
      * @return  int     Identities recorded.
      */
     public static function record_refusal( $set, $weight = null ) {
@@ -923,7 +1033,10 @@ class entities {
         if( empty( $set ) ) return 0;
 
         $now     = gmdate( 'Y-m-d H:i:s' );
-        $delta   = $weight === null ? (float) self::OUTCOME_WEIGHTS['refused'] : -abs( (float) $weight );
+        $cutoff  = gmdate( 'Y-m-d H:i:s', time() - self::REFUSAL_WINDOW );
+        $charge  = $weight === null ? abs( (float) self::OUTCOME_WEIGHTS['refused'] ) : abs( (float) $weight );
+        $charge  = min( self::REFUSAL_DEBT_CAP, $charge );
+        $life    = self::refusal_half_life();
         $touched = 0;
 
         foreach( $set as $type => $value ) {
@@ -931,27 +1044,39 @@ class entities {
             $hash = self::hash( $type, $value );
             if( $hash === '' ) continue;
 
-            // One statement, so a first-time identity and a returning one take
-            // the same path -- and order_count is NOT incremented, because a
-            // refused checkout is not an order and counting it as one would
-            // feed TRUST_MIN_ORDERS with attempts the store turned away.
+            // order_count is NOT incremented: a refused checkout is not an
+            // order, and counting it as one would feed TRUST_MIN_ORDERS with
+            // attempts the store turned away.
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- plugin-owned table
             $wpdb->query( $wpdb->prepare(
                 "INSERT INTO {$wpdb->prefix}mshield_entities
-                    (entity_type, entity_hash, first_seen, last_seen, refused_count, reputation)
-                 VALUES (%s, %s, %s, %s, 1, %f)
+                    (entity_type, entity_hash, first_seen, last_seen, refused_count, refusal_debt, refused_at)
+                 VALUES (%s, %s, %s, %s, 1, %f, %s)
                  ON DUPLICATE KEY UPDATE
                     last_seen     = VALUES(last_seen),
-                    refused_count = refused_count + 1,
-                    reputation    = GREATEST(%f, LEAST(%f, reputation + %f))",
+                    refused_count = refused_count + IF( refused_at IS NULL OR refused_at <= %s, 1, 0 ),
+                    refusal_debt  = IF(
+                        refused_at IS NULL OR refused_at <= %s,
+                        LEAST( %f,
+                            refusal_debt * POW( 0.5, GREATEST( 0, TIMESTAMPDIFF( SECOND, COALESCE( refused_at, %s ), %s ) ) / %d )
+                            + %f ),
+                        refusal_debt
+                    ),
+                    refused_at    = IF( refused_at IS NULL OR refused_at <= %s, VALUES(refused_at), refused_at )",
                 $type,
                 $hash,
                 $now,
                 $now,
-                max( self::REPUTATION_FLOOR, $delta ),
-                self::REPUTATION_FLOOR,
-                self::REPUTATION_CEILING,
-                $delta
+                $charge,
+                $now,
+                $cutoff,
+                $cutoff,
+                self::REFUSAL_DEBT_CAP,
+                $now,
+                $now,
+                $life,
+                $charge,
+                $cutoff
             ) );
 
             $touched++;
@@ -959,6 +1084,326 @@ class entities {
         }
 
         return $touched;
+
+    }
+
+    /**
+     * The refusal half-life in force, in seconds.
+     *
+     * @since   3.1.0
+     *
+     * @return  int
+     */
+    public static function refusal_half_life() {
+
+        // An hour at the least: a half-life shorter than the de-duplication
+        // window would forgive a refusal before the next one could count.
+        return max( HOUR_IN_SECONDS, (int) apply_filters( 'mshield_refusal_half_life', self::REFUSAL_HALF_LIFE ) );
+
+    }
+
+    /**
+     * What an identity's refusals cost it now, after decay.
+     *
+     * The stored debt is what it was at refused_at; this is what is left of
+     * it. Under half a point is nothing, so a debt that has all but decayed
+     * stops being shown as a problem rather than lingering as "0.1".
+     *
+     * @since   3.1.0
+     *
+     * @param   array       $row    A mshield_entities row.
+     * @param   int|null    $now    Unix time; the present when null.
+     * @return  float   Positive penalty, 0 when there is none.
+     */
+    public static function refusal_penalty( $row, $now = null ) {
+
+        $debt = (float) ( $row['refusal_debt'] ?? 0 );
+        if( $debt <= 0 ) return 0.0;
+
+        $at  = (string) ( $row['refused_at'] ?? '' );
+        $now = $now === null ? time() : (int) $now;
+        $age = $at !== '' ? max( 0, $now - (int) strtotime( $at . ' UTC' ) ) : 0;
+
+        $left = $debt * pow( 0.5, $age / self::refusal_half_life() );
+
+        return $left < 0.5 ? 0.0 : $left;
+
+    }
+
+    /**
+     * Reputation as it should be read: outcomes, less what refusals cost now.
+     *
+     * The one place reputation is read for a decision. Reading the column
+     * directly gives the outcome half alone and would ignore refusals
+     * entirely.
+     *
+     * @since   3.1.0
+     *
+     * @param   array   $row    A mshield_entities row.
+     * @return  float
+     */
+    public static function effective_reputation( $row ) {
+
+        $value = (float) ( $row['reputation'] ?? 0 ) - self::refusal_penalty( $row );
+
+        return max( self::REPUTATION_FLOOR, min( self::REPUTATION_CEILING, $value ) );
+
+    }
+
+    /**
+     * When an identity's refusal penalty stops making it "poor history".
+     *
+     * Solves outcomes - debt * 0.5^(t / half-life) > BAD_REPUTATION for t, so
+     * a reviewer can be told when a customer will come back on their own and
+     * decide whether waiting is good enough.
+     *
+     * @since   3.1.0
+     *
+     * @param   array   $row
+     * @return  int|null    Unix time it clears; 0 when it is not holding the
+     *                      identity back now; null when outcomes alone keep it
+     *                      bad, so decay will never clear it.
+     */
+    public static function refusal_clears_at( $row ) {
+
+        if( self::effective_reputation( $row ) > self::BAD_REPUTATION ) return 0;
+
+        // Headroom the outcomes leave before the line. None means decay
+        // cannot help: the identity is bad on what people said about it.
+        $room = (float) ( $row['reputation'] ?? 0 ) - self::BAD_REPUTATION;
+        if( $room <= 0 ) return null;
+
+        $debt = self::refusal_penalty( $row );
+        if( $debt <= 0 ) return null;
+
+        // debt * 0.5^(t/h) < room  =>  t > h * log2(debt / room)
+        $seconds = self::refusal_half_life() * log( $debt / $room, 2 );
+
+        return time() + (int) ceil( max( 0, $seconds ) );
+
+    }
+
+    /**
+     * The end of an identity's trusted-customer pass, if one is running.
+     *
+     * @since   3.1.0
+     *
+     * @param   array   $row
+     * @return  int     Unix time it ends; 0 when there is no live pass.
+     */
+    public static function pass_until( $row ) {
+
+        $until = (string) ( $row['trusted_until'] ?? '' );
+        if( $until === '' ) return 0;
+
+        $ts = (int) strtotime( $until . ' UTC' );
+
+        return $ts > time() ? $ts : 0;
+
+    }
+
+    /**
+     * The live pass on any identity in a set.
+     *
+     * Read at the moment of refusal, so it costs one indexed query and only
+     * on the path that was about to turn somebody away.
+     *
+     * @since   3.1.0
+     *
+     * @param   array   $set    type => normalized value.
+     * @return  array|null  [ until, by, types ] for the longest live pass, or null.
+     */
+    public static function active_pass( $set ) {
+
+        $set = array_intersect_key( (array) $set, array_flip( self::PASS_TYPES ) );
+        if( empty( $set ) ) return null;
+
+        $best = null;
+
+        foreach( self::get_many( $set ) as $type => $row ) {
+
+            $until = self::pass_until( $row );
+            if( $until <= 0 ) continue;
+
+            if( $best === null ) $best = [ 'until' => $until, 'by' => (int) $row['trusted_by'], 'types' => [] ];
+
+            $best['types'][] = $type;
+
+            if( $until > $best['until'] ) {
+                $best['until'] = $until;
+                $best['by']    = (int) $row['trusted_by'];
+            }
+
+        }
+
+        return $best;
+
+    }
+
+    /**
+     * Give an identity set a trusted-customer pass.
+     *
+     * What a pass does is decided where it is read, not here: it turns a
+     * refusal into a hold before payment, for anyone presenting one of these
+     * identities, and it earns the returning-customer credit only for a
+     * shopper who has proven the email is theirs by signing in. A typed
+     * email is a claim, so on its own it can never approve anything.
+     *
+     * Creates any identity that does not exist yet. A customer who was only
+     * ever refused may have no row for the phone they will use next time.
+     *
+     * @since   3.1.0
+     *
+     * @param   array   $set        type => normalized value.
+     * @param   int     $until      Unix time the pass ends.
+     * @param   int     $user_id    The reviewer granting it.
+     * @return  int     Identities given a pass.
+     */
+    public static function grant_pass( $set, $until, $user_id = 0 ) {
+
+        global $wpdb;
+
+        $set = array_intersect_key( (array) $set, array_flip( self::PASS_TYPES ) );
+        if( empty( $set ) ) return 0;
+
+        $now     = gmdate( 'Y-m-d H:i:s' );
+        $ends    = gmdate( 'Y-m-d H:i:s', (int) $until );
+        $touched = 0;
+
+        foreach( $set as $type => $value ) {
+
+            $hash = self::hash( $type, $value );
+            if( $hash === '' ) continue;
+
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- plugin-owned table
+            $wpdb->query( $wpdb->prepare(
+                "INSERT INTO {$wpdb->prefix}mshield_entities
+                    (entity_type, entity_hash, first_seen, last_seen, trusted_until, trusted_by)
+                 VALUES (%s, %s, %s, %s, %s, %d)
+                 ON DUPLICATE KEY UPDATE
+                    trusted_until = VALUES(trusted_until),
+                    trusted_by    = VALUES(trusted_by)",
+                $type,
+                $hash,
+                $now,
+                $now,
+                $ends,
+                (int) $user_id
+            ) );
+
+            $touched++;
+
+        }
+
+        return $touched;
+
+    }
+
+    /**
+     * End any pass on an identity set.
+     *
+     * @since   3.1.0
+     *
+     * @param   array   $set
+     * @return  int     Passes ended.
+     */
+    public static function revoke_pass( $set ) {
+
+        global $wpdb;
+
+        $set     = array_intersect_key( (array) $set, array_flip( self::PASS_TYPES ) );
+        $touched = 0;
+
+        foreach( $set as $type => $value ) {
+
+            $hash = self::hash( $type, $value );
+            if( $hash === '' ) continue;
+
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- plugin-owned table
+            $touched += (int) $wpdb->query( $wpdb->prepare(
+                "UPDATE {$wpdb->prefix}mshield_entities
+                    SET trusted_until = NULL, trusted_by = 0
+                  WHERE entity_type = %s AND entity_hash = %s AND trusted_until IS NOT NULL",
+                $type,
+                $hash
+            ) );
+
+        }
+
+        return $touched;
+
+    }
+
+    /**
+     * Clear the refusals held against an identity set.
+     *
+     * Refusals only. A denial is a reviewer's verdict on a specific order and
+     * is taken back by changing that verdict, which reverses it exactly; a
+     * chargeback is the bank's finding and is not the reviewer's to erase.
+     * Both stay, and the Customers screen says which order each came from.
+     *
+     * The network identity is never cleared -- see FORGIVE_TYPES.
+     *
+     * @since   3.1.0
+     *
+     * @param   array   $set    type => normalized value.
+     * @return  int     Identities that had refusals cleared.
+     */
+    public static function forgive( $set ) {
+
+        global $wpdb;
+
+        $set     = array_intersect_key( (array) $set, array_flip( self::FORGIVE_TYPES ) );
+        $touched = 0;
+
+        foreach( $set as $type => $value ) {
+
+            $hash = self::hash( $type, $value );
+            if( $hash === '' ) continue;
+
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- plugin-owned table
+            $touched += (int) $wpdb->query( $wpdb->prepare(
+                "UPDATE {$wpdb->prefix}mshield_entities
+                    SET refused_count = 0, refusal_debt = 0, refused_at = NULL
+                  WHERE entity_type = %s AND entity_hash = %s
+                    AND ( refused_count > 0 OR refusal_debt > 0 )",
+                $type,
+                $hash
+            ) );
+
+        }
+
+        return $touched;
+
+    }
+
+    /**
+     * The email a shopper has proven is theirs, or ''.
+     *
+     * Proof is an account: the order's customer when there is an order, the
+     * signed-in visitor when there is not (the checkout, before the order
+     * exists). A billing email typed into a form proves nothing -- the same
+     * rule exempt::owns_email() holds the allowlist to.
+     *
+     * @since   3.1.0
+     *
+     * @param   \WC_Order|null   $order
+     * @return  string  Lower-cased email, or ''.
+     */
+    public static function proven_email( $order = null ) {
+
+        $user = null;
+
+        if( is_a( $order, 'WC_Order' ) ) {
+            $uid  = (int) $order->get_user_id();
+            $user = $uid > 0 ? get_userdata( $uid ) : null;
+        } elseif( function_exists( 'wp_get_current_user' ) ) {
+            $user = wp_get_current_user();
+        }
+
+        if( ! $user || empty( $user->ID ) || empty( $user->user_email ) ) return '';
+
+        return strtolower( trim( (string) $user->user_email ) );
 
     }
 
@@ -1299,11 +1744,17 @@ class entities {
      * Assess an identity set and emit the matching signals.
      *
      * @since   1.9.0
+     * @since   3.1.0 $proven, and refusals read through their decay.
      *
-     * @param   array   $set    type => normalized value.
+     * @param   array   $set     type => normalized value.
+     * @param   string  $proven  The email the shopper has proven is theirs by
+     *                           signing in (see proven_email()), or ''. A
+     *                           reviewer's pass on that email earns the
+     *                           returning-customer credit; on anything merely
+     *                           typed, it earns nothing here.
      * @return  array   The rows that were found, keyed by type.
      */
-    public static function assess( $set ) {
+    public static function assess( $set, $proven = '' ) {
 
         $rows = self::get_many( $set );
 
@@ -1360,7 +1811,10 @@ class entities {
 
         foreach( $rows as $type => $row ) {
 
-            $reputation = (float) $row['reputation'];
+            // Outcomes less what refusals cost NOW. Reading the column would
+            // ignore refusals altogether, and reading the old combined
+            // number is what kept customers refused forever.
+            $reputation = self::effective_reputation( $row );
             $orders     = (int) $row['order_count'];
             $precise    = self::is_precise( $type );
 
@@ -1442,10 +1896,33 @@ class entities {
             );
         }
 
+        // A reviewer vouched for this customer, and the shopper has proven
+        // they are that customer by signing in to the account the email
+        // belongs to. That stands in for the three orders and fourteen days a
+        // returning customer otherwise has to accumulate: the reviewer has
+        // done the work those were a proxy for.
+        //
+        // Only on proof. A pass read off a typed email is worth a hold
+        // instead of a refusal (risk_recorder) and nothing more, so knowing a
+        // regular's address cannot buy a stranger any trust.
+        $trusted_why = 'Returning customer with a clean order history';
+
+        if( ! $trusted && $proven !== '' && isset( $set['email'] ) && $set['email'] === self::normalize( 'email', $proven ) ) {
+            foreach( [ 'email', 'email_root' ] as $type ) {
+                if( isset( $rows[ $type ] ) && self::pass_until( $rows[ $type ] ) > 0 ) {
+                    $trusted     = true;
+                    $trusted_why = 'Signed-in customer a reviewer marked as trusted';
+                    break;
+                }
+            }
+        }
+
         // Trust is only meaningful in the absence of a bad mark. An identity
-        // with both a clean streak and a chargeback is not a trusted customer.
+        // with both a clean streak and a chargeback is not a trusted customer,
+        // and a pass does not change that: anything recorded after the
+        // reviewer vouched still counts.
         if( $trusted && $worst_bad === null ) {
-            risk_context::add( 'entity_trusted', 'Returning customer with a clean order history' );
+            risk_context::add( 'entity_trusted', $trusted_why );
         }
 
         return $rows;

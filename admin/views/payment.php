@@ -120,7 +120,14 @@ $supported = gateways::supported_report();
                                         : esc_html__( 'Not detected', 'mighty-shield' );
                                     ?>
                                 </span>
-                                <span class="ms-plugin-name"><?php echo esc_html( $mshield_plugin_name ); ?></span>
+                                <?php $mshield_plugin_url = gateways::plugin_page( $mshield_plugin_id ); ?>
+                                <?php if( $mshield_plugin_url !== '' ) : ?>
+                                    <a class="ms-plugin-name" href="<?php echo esc_url( $mshield_plugin_url ); ?>" target="_blank" rel="noopener noreferrer"><?php
+                                        echo esc_html( $mshield_plugin_name );
+                                        ?><span class="screen-reader-text"><?php esc_html_e( '(opens in a new tab)', 'mighty-shield' ); ?></span></a>
+                                <?php else : ?>
+                                    <span class="ms-plugin-name"><?php echo esc_html( $mshield_plugin_name ); ?></span>
+                                <?php endif; ?>
                             </span>
                         <?php endforeach; ?>
                     </span>

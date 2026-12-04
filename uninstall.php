@@ -150,6 +150,7 @@ if( is_multisite() ) {
 // rather than once per site.
 delete_metadata( 'user', 0, 'mshield_admin_theme', '', true );
 delete_metadata( 'user', 0, '_mshield_account_changed', '', true );
+delete_metadata( 'user', 0, '_mshield_last_decline', '', true );
 
 // Order meta and order notes are deliberately left alone. They are part of the
 // order record — why an order was held, and what was decided about it — and

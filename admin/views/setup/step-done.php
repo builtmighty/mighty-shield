@@ -59,10 +59,10 @@ $mshield_rows = [
 setup_wizard::form_open( 'done' );
 ?>
 
-<h1 class="mshield-setup-title"><?php esc_html_e( 'That is everything', 'mighty-shield' ); ?></h1>
+<h1 class="mshield-setup-title"><?php esc_html_e( 'Your store is now ready to be protected!', 'mighty-shield' ); ?></h1>
 
 <p class="mshield-setup-lede">
-    <?php esc_html_e( 'Here is where you have landed. Every line has a tab behind it, and none of it is permanent.', 'mighty-shield' ); ?>
+    <?php esc_html_e( 'Here is where you landed.', 'mighty-shield' ); ?>
 </p>
 
 <table class="mshield-table mshield-setup-summary">
@@ -94,34 +94,11 @@ setup_wizard::form_open( 'done' );
     </div>
 <?php endif; ?>
 
-<div class="mshield-section">
-
-    <h2><?php esc_html_e( 'Two things this setup left alone', 'mighty-shield' ); ?></h2>
-
-    <p class="description">
-        <?php esc_html_e( 'Both are optional, both cost money with a third party, and neither is worth stalling a first run over. They are there when you want them.', 'mighty-shield' ); ?>
-    </p>
-
-    <ul class="mshield-setup-extras">
-        <li>
-            <strong><?php esc_html_e( 'Address verification', 'mighty-shield' ); ?></strong>
-            &mdash; <?php esc_html_e( 'checks a US billing address against real postal data, so a made-up address is caught before the order is taken.', 'mighty-shield' ); ?>
-            <a href="<?php echo esc_url( admin_url( 'admin.php?page=mighty-shield&tab=scoring' ) ); ?>"><?php esc_html_e( 'Scoring tab', 'mighty-shield' ); ?></a>
-        </li>
-        <li>
-            <strong><?php esc_html_e( 'AI Review', 'mighty-shield' ); ?></strong>
-            &mdash; <?php esc_html_e( 'asks a language model for a second opinion on the orders you are least sure about.', 'mighty-shield' ); ?>
-            <a href="<?php echo esc_url( admin_url( 'admin.php?page=mighty-shield&tab=ai' ) ); ?>"><?php esc_html_e( 'AI tab', 'mighty-shield' ); ?></a>
-        </li>
-    </ul>
-
-</div>
-
 <p class="mshield-hint">
     <?php
     printf(
         /* translators: %s: link to the documentation. */
-        esc_html__( 'Everything MightyShield does, setting by setting, is written up in the %s.', 'mighty-shield' ),
+        esc_html__( 'Want to dive deeper and learn more? Check out the %s.', 'mighty-shield' ),
         '<a href="' . esc_url( admin_url( 'admin.php?page=mighty-shield&tab=documentation' ) ) . '">' . esc_html__( 'documentation', 'mighty-shield' ) . '</a>'
     );
     ?>

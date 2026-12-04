@@ -19,10 +19,10 @@ use MightyShield\Includes\risk_levels;
 setup_wizard::form_open( 'welcome' );
 ?>
 
-<h1 class="mshield-setup-title"><?php esc_html_e( 'MightyShield reads every order before you do', 'mighty-shield' ); ?></h1>
+<h1 class="mshield-setup-title"><?php esc_html_e( 'MightyShield reads and ranks every customer and order for you.', 'mighty-shield' ); ?></h1>
 
 <p class="mshield-setup-lede">
-    <?php esc_html_e( 'It takes about two minutes to set up. Nothing you choose here is permanent, and every one of these settings has its own tab afterwards.', 'mighty-shield' ); ?>
+    <?php esc_html_e( 'It only takes about two minutes to set up. All of these settings can be changed later on.', 'mighty-shield' ); ?>
 </p>
 
 <div class="mshield-setup-steps">
@@ -30,8 +30,8 @@ setup_wizard::form_open( 'welcome' );
     <div class="mshield-setup-idea">
         <span class="ms-num">1</span>
         <div>
-            <strong><?php esc_html_e( 'Checks look at each order', 'mighty-shield' ); ?></strong>
-            <p><?php esc_html_e( 'More than fifty of them. Does the billing address exist. Has this card been declined here before. Did the checkout form get filled in faster than a person can type. Each one that trips is called a signal.', 'mighty-shield' ); ?></p>
+            <strong><?php esc_html_e( 'Each customer and order is scored', 'mighty-shield' ); ?></strong>
+            <p><?php esc_html_e( 'There are more than fifty scoring criteria. Does the billing address exist? Has this card been declined here before? Did the checkout form get filled in faster than a person can type? Each one that trips is called a signal.', 'mighty-shield' ); ?></p>
         </div>
     </div>
 
@@ -39,35 +39,29 @@ setup_wizard::form_open( 'welcome' );
         <span class="ms-num">2</span>
         <div>
             <strong><?php esc_html_e( 'Signals subtract from a trust rating', 'mighty-shield' ); ?></strong>
-            <p><?php esc_html_e( 'Every order starts at 100. Each signal takes points off, and how many is yours to set. An order nobody can fault keeps its 100.', 'mighty-shield' ); ?></p>
+            <p><?php esc_html_e( 'Every customer and order starts at a score of 100. Each signal either takes points off or adds points on, and you get to decide how many.', 'mighty-shield' ); ?></p>
         </div>
     </div>
 
     <div class="mshield-setup-idea">
         <span class="ms-num">3</span>
         <div>
-            <strong><?php esc_html_e( 'The rating decides what happens', 'mighty-shield' ); ?></strong>
-            <p><?php esc_html_e( 'The score lands in one of six bands, and each band has an action you choose: let it through, add a note for you, ask the shopper for 3-D Secure, hold it for review, or refuse it.', 'mighty-shield' ); ?></p>
+            <strong><?php esc_html_e( 'The final rating decides their fate', 'mighty-shield' ); ?></strong>
+            <p><?php esc_html_e( 'The final score lands each customer and order into one of six categories. Each category has an action you choose: let the order through, add a note for you, ask a customer for a 3-D Secure card verification, hold the order for review, or just flat out refuse it.', 'mighty-shield' ); ?></p>
         </div>
     </div>
 
 </div>
 
 <?php
-/* The six bands, coloured from the same severity ramp the rest of the plugin
-   uses, so the colours mean the same thing here as on an order. */
-$mshield_tone = [
-    risk_levels::TRUSTED  => 'is-ok',
-    risk_levels::LOW      => 'is-ok',
-    risk_levels::ELEVATED => 'is-warn',
-    risk_levels::HIGH     => 'is-warn',
-    risk_levels::REJECTED => 'is-danger',
-    risk_levels::BANNED   => 'is-danger',
-];
+/* The six levels, each in its own colour from the level ramp (s-trusted ...
+   s-banned) that ratings use everywhere else, so the colours mean the same
+   thing here as on an order. The three-tone pills this used before gave each
+   colour to two neighbouring levels. */
 ?>
 <div class="mshield-setup-ladder">
     <?php foreach( risk_levels::LADDER as $mshield_key => $mshield_level ) : ?>
-        <span class="mshield-pill <?php echo esc_attr( $mshield_tone[ $mshield_key ] ?? 'is-muted' ); ?>">
+        <span class="mshield-pill s-<?php echo esc_attr( $mshield_key ); ?>">
             <span class="dot"></span><?php echo esc_html( risk_levels::label( $mshield_key ) ); ?>
         </span>
     <?php endforeach; ?>
@@ -75,8 +69,8 @@ $mshield_tone = [
 
 <div class="mshield-banner">
     <div>
-        <strong><?php esc_html_e( 'Nothing is being acted on yet.', 'mighty-shield' ); ?></strong>
-        <?php esc_html_e( 'MightyShield starts in observing mode: it rates and records orders and changes none of them. The last step of this setup is where you decide whether to go further, and it is fine to leave it observing for a week first.', 'mighty-shield' ); ?>
+        <strong><?php esc_html_e( "Don't worry! Nothing is being blocked yet.", 'mighty-shield' ); ?></strong>
+        <?php esc_html_e( "MightyShield starts in observing mode: it rates and records orders and does not block anything. Instead, it is listening and learning. The last step of this setup is where you decide whether to go further, but we recommend leaving it in observing mode for a week, unless you're currently under attack.", 'mighty-shield' ); ?>
     </div>
 </div>
 
@@ -84,7 +78,7 @@ $mshield_tone = [
     <?php
     printf(
         /* translators: %s: link to the documentation. */
-        esc_html__( 'There is a fuller explanation in the %s whenever you want it.', 'mighty-shield' ),
+        esc_html__( 'There is a fuller explanation in the %s.', 'mighty-shield' ),
         '<a href="' . esc_url( admin_url( 'admin.php?page=mighty-shield&tab=documentation#lifecycle' ) ) . '">' . esc_html__( 'documentation', 'mighty-shield' ) . '</a>'
     );
     ?>

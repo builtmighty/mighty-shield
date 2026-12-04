@@ -217,6 +217,31 @@ class account_guard {
     }
 
     /**
+     * How long after a declined payment an address correction is forgiven.
+     *
+     * @since   3.1.0
+     */
+    const DECLINE_FIX_WINDOW = 7 * DAY_IN_SECONDS;
+
+    /**
+     * Whether a payment on this account was declined recently.
+     *
+     * Stamped by failed_payment_tracker::record_decline().
+     *
+     * @since   3.1.0
+     *
+     * @param   int     $user_id
+     * @return  bool
+     */
+    public static function recently_declined( $user_id ) {
+
+        $at = (int) get_user_meta( (int) $user_id, '_mshield_last_decline', true );
+
+        return $at > 0 && ( time() - $at ) < self::DECLINE_FIX_WINDOW;
+
+    }
+
+    /**
      * The customer's stored addresses, read before the address form saves.
      *
      * @since   3.0.0
@@ -261,6 +286,7 @@ class account_guard {
         // No snapshot -- an older WooCommerce path, or a save from somewhere
         // other than the form -- errs on the side of noticing.
         if( self::$addresses_before === null || ! class_exists( 'WC_Customer' ) ) {
+            if( self::recently_declined( $user_id ) ) return;
             $this->on_account_changed( $user_id );
             return;
         }
@@ -279,6 +305,18 @@ class account_guard {
         // email edit on the same form is the other hooks' business.
         foreach( [ 'address_1', 'address_2', 'city', 'state', 'postcode', 'country', 'first_name', 'last_name' ] as $field ) {
             if( trim( (string) ( $before[ $field ] ?? '' ) ) !== trim( (string) ( $after[ $field ] ?? '' ) ) ) {
+
+                // 3.1.0: unless the account's card was declined shortly
+                // before. The bank's address check failed, the customer did
+                // what the decline told them and corrected their address --
+                // and that correction cost them account_changed on the very
+                // next attempt. A takeover changes the email or the password
+                // as well, and those still count.
+                if( self::recently_declined( $user_id ) ) {
+                    db::log_event( ip_utils::get_client_ip(), 'account', 'flagged', sprintf( 'Saved %s address changed after a declined payment; not counted as an account change', $type ) );
+                    return;
+                }
+
                 $this->on_account_changed( $user_id );
                 return;
             }

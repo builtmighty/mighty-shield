@@ -168,7 +168,7 @@ class rescore {
 
         if( ! empty( $identities ) ) {
 
-            entities::assess( $identities );
+            entities::assess( $identities, entities::proven_email( $order ) );
 
             // Linked as of when the order was PLACED. A back-catalogue pass
             // used to stamp every link with the moment it ran, so a family
