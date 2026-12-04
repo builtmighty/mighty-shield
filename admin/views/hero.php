@@ -40,12 +40,21 @@ if( ! defined( 'WPINC' ) ) { die; }
     <div style="display:flex;align-items:center;gap:11px">
         <span style="font-size:13px;color:var(--fg-2)"><?php esc_html_e( 'Protection', 'mighty-shield' ); ?></span>
 
-        <?php /* A radiogroup rather than a switch: aria-checked is binary, so a
-                 three-state control described as a switch would be unreadable to
-                 a screen reader. Each option is a real link, so it is reachable
-                 and operable by keyboard with no script at all. */ ?>
+        <?php /* Not a switch, and no longer a radiogroup either.
+                 The switch part still holds: aria-checked is binary, so a
+                 three-state control called a switch is unreadable.
+                 But role="radio" on an <a href> was worse than no ARIA at all.
+                 It REPLACES the link role, so this announced as "radio button,
+                 not checked" while behaving as a link -- Enter navigated,
+                 Space did nothing, and the arrow keys a radiogroup promises
+                 were never implemented. Adding them in script would contradict
+                 the reason these are links at all, which is that they work
+                 with none.
+                 What this is, is a group of links, one of which is current.
+                 order_panel's Clean/Fraud pair and the setup rail already say
+                 exactly that with aria-current. */ ?>
         <div class="mshield-tri at-<?php echo esc_attr( $state_now ); ?>"
-             role="radiogroup" aria-label="<?php esc_attr_e( 'Protection state', 'mighty-shield' ); ?>">
+             role="group" aria-label="<?php esc_attr_e( 'Protection state', 'mighty-shield' ); ?>">
             <span class="ms-knob" aria-hidden="true"></span>
             <?php foreach( $states as $key => $state ) :
                 $is_now = $key === $state_now;
@@ -57,8 +66,7 @@ if( ! defined( 'WPINC' ) ) { die; }
                 ?>
                 <a href="<?php echo esc_url( $url ); ?>"
                    class="ms-opt<?php echo $is_now ? ' is-now' : ''; ?>"
-                   role="radio"
-                   aria-checked="<?php echo $is_now ? 'true' : 'false'; ?>"
+                   <?php echo $is_now ? 'aria-current="true"' : ''; ?>
                    aria-label="<?php echo esc_attr( $state['hint'] ); ?>"
                    title="<?php echo esc_attr( $state['hint'] ); ?>">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"

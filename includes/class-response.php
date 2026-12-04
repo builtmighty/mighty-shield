@@ -151,10 +151,17 @@ class response {
      */
     public static function refusal_messages() {
 
+        // 3.1.0. These used to send the customer off to try another card,
+        // check their details and try again, or ring their bank. A real
+        // customer did exactly that, and each attempt was refused and counted
+        // against them, so the advice dug the hole deeper -- and the bank had
+        // declined nothing. They still vary and still say nothing about why;
+        // what changed is where they point: at the store, which is the only
+        // party that can actually help.
         return [
-            __( 'We were unable to process your payment. Please try a different payment method or contact your bank.', 'mighty-shield' ),
-            __( 'Your payment could not be authorized. Please check your details and try again.', 'mighty-shield' ),
-            __( 'This transaction was declined. Please contact your card issuer for more information.', 'mighty-shield' ),
+            __( 'We were unable to complete your order. Please contact us and we will help you finish it.', 'mighty-shield' ),
+            __( 'Your order could not be placed online. Please get in touch with us before trying again, and we will sort it out with you.', 'mighty-shield' ),
+            __( 'This order could not be completed. Please contact us so we can help you place it.', 'mighty-shield' ),
         ];
 
     }
@@ -245,6 +252,16 @@ class response {
     }
 
     /**
+     * How long an address stops being worth stalling for, in seconds.
+     *
+     * A fact about PHP-FPM, not a store policy, so it is a constant and not a
+     * setting. See tarpit().
+     *
+     * @since   3.1.0
+     */
+    const TARPIT_SHED_SECONDS = 60;
+
+    /**
      * Stall before refusing.
      *
      * Card-testing scripts are throughput machines; a fast, constant-time
@@ -252,8 +269,33 @@ class response {
      * response time itself cannot be used to distinguish a MightyShield refusal
      * from a genuine gateway decline.
      *
-     * Skipped entirely when the store has tarpitting switched off, since it does
-     * hold a PHP worker for the duration.
+     * That last sentence is the whole design, and the shipped range of
+     * 3000-8000ms defeated it. A real gateway decline comes back in roughly
+     * 400ms to 2s; a three-to-eight second stall is outside that band in every
+     * sample, so the delay WAS the tell. Any script that timed its responses
+     * learned "over three seconds means MightyShield, under two means a real
+     * decline" -- a better oracle than no delay at all. The range now tracks
+     * what a decline actually costs, which is the only range that hides
+     * anything.
+     *
+     * The second problem was the cost. This holds a PHP worker for its whole
+     * duration, and at a 5.5s mean a twenty-worker pool saturates at about
+     * 3.6 refusals a second -- at which point the entire site, not just
+     * checkout, queues behind it. account_guard reached exactly this
+     * conclusion about wp-login and wrote it down:
+     *
+     *     "A tarpit holds a PHP worker for 3-8 seconds per attempt, which at
+     *      the observed 1.7 attempts/second would hold most of a small host's
+     *      workers and finish the job the attacker started."
+     *
+     * The flood is worse here than there, so the same reasoning applies with
+     * more force. Hence the shed below: the delay is worth paying against a
+     * script that is still working out whether this store is defended, and
+     * worth nothing against one that already knows. Once an address has been
+     * refused inside the last minute it has its answer, and stalling it again
+     * is the attack borrowing our workers.
+     *
+     * Skipped entirely when the store has tarpitting switched off.
      *
      * @since   1.9.0
      */
@@ -269,6 +311,21 @@ class response {
         if( $max < $min ) [ $min, $max ] = [ $max, $min ];
 
         if( $max <= 0 ) return;
+
+        // One address, one stall per minute. A transient read, and a write
+        // only on the first refusal in the window -- a refusal already writes
+        // a log row, so this adds no new class of write.
+        $ip = ip_utils::get_client_ip();
+
+        if( $ip !== '' ) {
+
+            $key = 'mshield_tarpit_' . md5( ip_utils::rate_key( $ip ) );
+
+            if( get_transient( $key ) ) return;
+
+            set_transient( $key, 1, self::TARPIT_SHED_SECONDS );
+
+        }
 
         usleep( random_int( max( 0, $min ), $max ) * 1000 );
 
@@ -671,7 +728,7 @@ class response {
      */
     public static function maybe_alert( $order, $verdict ) {
 
-        if( ! settings::alerts_enabled() ) return;
+        if( ! settings::alerts_enabled( 'order_rated' ) ) return;
 
         $threshold = (float) risk_levels::threshold( 'high' );
 
@@ -718,7 +775,7 @@ class response {
         );
 
         wp_mail(
-            settings::notification_recipients(),
+            settings::notification_recipients( 'order_rated' ),
             sprintf(
                 /* translators: 1: trust rating, 2: order number. */
                 __( '[MightyShield] Order #%2$d rated %1$s/100', 'mighty-shield' ),

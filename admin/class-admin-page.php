@@ -24,7 +24,7 @@ class admin_page {
      *
      * @since   1.0.0
      */
-    private const ALLOWED_TABS = [ 'dashboard', 'scoring', 'ai', 'blocking', 'payment', 'access', 'logs', 'documentation' ];
+    private const ALLOWED_TABS = [ 'dashboard', 'scoring', 'ai', 'blocking', 'payment', 'access', 'customers', 'logs', 'documentation' ];
 
     /**
      * Tabs that were merged into another one in 1.9.0.
@@ -622,6 +622,20 @@ class admin_page {
             'sanitize_callback' => [ self::class, 'sanitize_email_list' ],
         ] );
 
+        // One switch and one address list per notification, registered from
+        // the catalogue so adding a notification needs no change here.
+        foreach( array_keys( \MightyShield\Includes\settings::NOTIFICATIONS ) as $mshield_kind ) {
+
+            register_setting( 'mshield_logs', 'mshield_notify_' . $mshield_kind, [
+                'sanitize_callback' => [ self::class, 'sanitize_checkbox' ],
+            ] );
+
+            register_setting( 'mshield_logs', 'mshield_notify_' . $mshield_kind . '_emails', [
+                'sanitize_callback' => [ self::class, 'sanitize_email_list' ],
+            ] );
+
+        }
+
     }
 
     /**
@@ -1058,7 +1072,7 @@ class admin_page {
         // Rate the back catalogue.
         if( isset( $_POST['mshield_backfill_start'] ) && check_admin_referer( 'mshield_backfill_action' ) ) {
 
-            $days   = isset( $_POST['mshield_backfill_days'] ) ? absint( wp_unslash( $_POST['mshield_backfill_days'] ) ) : 365;
+            $days   = isset( $_POST['mshield_backfill_days'] ) ? absint( wp_unslash( $_POST['mshield_backfill_days'] ) ) : \MightyShield\Includes\backfill::DEFAULT_DAYS;
             $result = \MightyShield\Includes\backfill::start( min( 3650, $days ) );
 
             if( is_wp_error( $result ) ) {
@@ -1528,12 +1542,12 @@ class admin_page {
      *
      * @since   1.5.0
      *
-     * @return  string  'system' (default — follows the OS), 'light', or 'dark'.
+     * @return  string  'light' (the default), 'dark', or 'system'.
      */
     private function get_theme() {
 
         $theme = get_user_meta( get_current_user_id(), 'mshield_admin_theme', true );
-        return \in_array( $theme, [ 'light', 'dark' ], true ) ? $theme : 'system';
+        return \in_array( $theme, [ 'dark', 'system' ], true ) ? $theme : 'light';
 
     }
 
@@ -1710,7 +1724,17 @@ class admin_page {
 
     }
 
-    public static function radios( $name, $options, $current, $disabled = [] ) {
+    public static function radios( $name, $options, $current, $disabled = [], $legend = '' ) {
+
+        // A group of radios with no group name is a list of loose options to
+        // anyone not looking at the heading beside it. The legend is
+        // screen-reader-only because that heading is already on screen --
+        // this adds the programmatic association it never had, and changes
+        // nothing visually.
+        if( $legend !== '' ) {
+            echo '<fieldset class="mshield-fieldset">';
+            echo '<legend class="screen-reader-text">' . esc_html( $legend ) . '</legend>';
+        }
 
         echo '<div class="mshield-radios">';
         foreach( $options as $value => $label ) {
@@ -1723,6 +1747,8 @@ class admin_page {
             echo '</label>';
         }
         echo '</div>';
+
+        if( $legend !== '' ) echo '</fieldset>';
 
     }
 
@@ -1737,7 +1763,7 @@ class admin_page {
         if( ! check_ajax_referer( 'mshield_set_theme', 'nonce', false ) ) wp_send_json_error( '', 400 );
 
         $requested = isset( $_POST['theme'] ) ? sanitize_text_field( wp_unslash( $_POST['theme'] ) ) : '';
-        $theme     = \in_array( $requested, [ 'light', 'dark', 'system' ], true ) ? $requested : 'system';
+        $theme     = \in_array( $requested, [ 'light', 'dark', 'system' ], true ) ? $requested : 'light';
         update_user_meta( get_current_user_id(), 'mshield_admin_theme', $theme );
 
         wp_send_json_success( [ 'theme' => $theme ] );
@@ -2038,6 +2064,18 @@ class admin_page {
         $back  = isset( $args['back'] ) ? $args['back'] : null;
         $theme = self::current_theme();
 
+        // Whether the brand in the header is this page's <h1>.
+        //
+        // On a settings tab it is: the page is "MightyShield", and the tabs
+        // are sections of it. The setup wizard is six pages that each have
+        // something of their own to say ("Choose how hard to look", "Decide
+        // what happens next"), and each step view already writes that as an
+        // <h1> -- so the header was emitting a second one above it, and the
+        // wizard announced every step as "MightyShield". The wizard passes
+        // false and the brand becomes a <p>, which is what it is there.
+        $brand_h1 = isset( $args['brand_heading'] ) ? (bool) $args['brand_heading'] : true;
+        $brand_el = $brand_h1 ? 'h1' : 'p';
+
         $shield  = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 4.6-3.2 8.4-8 9.6C7.2 20.4 4 16.6 4 12V6z"></path><path d="M9 12l2 2 4-4"></path></svg>';
         $sun     = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>';
         $moon    = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg>';
@@ -2057,7 +2095,9 @@ class admin_page {
         echo '<div class="mshield-header">';
         // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- value is escaped where it is built, or is a literal
         echo '<div class="ms-brandmark">' . $shield . '</div>';
-        echo '<div><div class="mshield-title-row"><h1>' . esc_html__( 'MightyShield', 'mighty-shield' ) . '</h1>';
+        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $brand_el is the literal 'h1' or 'p', set above
+        echo '<div><div class="mshield-title-row"><' . $brand_el . ' class="mshield-brandtitle">'
+            . esc_html__( 'MightyShield', 'mighty-shield' ) . '</' . $brand_el . '>';
         echo '<span class="mshield-version">' . esc_html( 'v' . MSHIELD_VERSION ) . '</span></div>';
         echo '<div class="mshield-tagline">' . esc_html__( 'Spam and fraud protection for WooCommerce', 'mighty-shield' ) . '</div></div>';
         echo '<span class="mshield-spacer"></span>';
@@ -2080,8 +2120,12 @@ class admin_page {
                 $url    = admin_url( 'admin.php?page=mighty-shield&tab=' . $key );
                 $active = ( $tab === $key ) ? ' is-active' : '';
                 $icon   = isset( $icons[ $key ] ) ? $icons[ $key ] : '';
+                // Which card is current was carried by colour alone, which is
+                // nothing at all to a screen reader. The setup rail already
+                // uses aria-current for the same job.
+                $current = ( $tab === $key ) ? ' aria-current="page"' : '';
                 // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- value is escaped where it is built, or is a literal
-                echo '<a class="mshield-navcard' . esc_attr( $active ) . '" href="' . esc_url( $url ) . '">' . $icon . '<span>' . esc_html( $label ) . '</span></a>';
+                echo '<a class="mshield-navcard' . esc_attr( $active ) . '"' . $current . ' href="' . esc_url( $url ) . '">' . $icon . '<span>' . esc_html( $label ) . '</span></a>';
             }
             echo '</div>';
 
@@ -2097,7 +2141,9 @@ class admin_page {
 
         // Not on the report and reading tabs: Payment, Logs and the manual
         // have nothing to switch, and the switch there was noise.
-        if( $nav && ! in_array( $tab, [ 'payment', 'logs', 'documentation' ], true ) ) self::render_hero( $tab );
+        // Customers is a lookup, like Logs: nothing on it is switched by the
+        // protection state.
+        if( $nav && ! in_array( $tab, [ 'payment', 'customers', 'logs', 'documentation' ], true ) ) self::render_hero( $tab );
 
     }
 
@@ -2246,9 +2292,15 @@ class admin_page {
         $key    = $enabled ? ( $enforcing ? 'active' : 'observing' ) : 'disabled';
         $states = self::protection_states();
 
-        // Observe still says "Shields are up": the individual checks really do
-        // block. What is not happening is the trust rating being acted on, and
-        // that is the only thing the meta line claims.
+        // Observing gets its own title. "Shields are up" read as "orders are
+        // being blocked", which is exactly what observing does not do with the
+        // trust rating.
+        $titles = [
+            'active'    => __( 'Shields are up', 'mighty-shield' ),
+            'observing' => __( 'Watching and learning', 'mighty-shield' ),
+            'disabled'  => __( 'Shields are down', 'mighty-shield' ),
+        ];
+
         $meta = [
             'active'    => __( 'MightyShield is actively protecting your store.', 'mighty-shield' ),
             'observing' => __( 'Trust ratings are being recorded, not enforced.', 'mighty-shield' ),
@@ -2263,9 +2315,7 @@ class admin_page {
             'enabled'   => $enabled,
             'enforcing' => $enforcing,
             'observing' => $enabled && ! $enforcing,
-            'title'     => $enabled
-                ? __( 'Shields are up', 'mighty-shield' )
-                : __( 'Shields are down', 'mighty-shield' ),
+            'title'     => $titles[ $key ],
             'meta'      => $meta[ $key ],
             'pill'      => $pill[ $key ],
             'hero'      => $hero[ $key ],
@@ -2299,6 +2349,9 @@ class admin_page {
             'blocking'  => __( 'Shielding', 'mighty-shield' ),
             'payment'   => __( 'Payment', 'mighty-shield' ),
             'access'    => __( 'Access', 'mighty-shield' ),
+            // After Access: that tab decides who may reach the store at all,
+            // this one answers why one particular customer cannot.
+            'customers' => __( 'Customers', 'mighty-shield' ),
             'logs'      => __( 'Logs', 'mighty-shield' ),
         ];
 
@@ -2478,13 +2531,22 @@ class admin_page {
      *
      * @since   1.9.6
      *
-     * @return  string  'system', 'light' or 'dark'.
+     * Light rather than System for anyone who has not chosen.
+     *
+     * System was the default, and it meant a merchant whose laptop was in dark
+     * mode met a dark plugin inside an otherwise light WordPress admin,
+     * without having asked for either. WordPress itself has no dark mode, so
+     * following the OS makes this plugin the odd screen out on most installs.
+     * Light matches the admin around it. Dark and System are both still a
+     * click away in the header, and a saved choice always wins.
+     *
+     * @return  string  'light' (the default), 'dark' or 'system'.
      */
     public static function current_theme() {
 
         $theme = get_user_meta( get_current_user_id(), 'mshield_admin_theme', true );
 
-        return \in_array( $theme, [ 'light', 'dark', 'system' ], true ) ? $theme : 'system';
+        return \in_array( $theme, [ 'light', 'dark', 'system' ], true ) ? $theme : 'light';
 
     }
 
@@ -2512,6 +2574,8 @@ class admin_page {
             'payment'       => $o . '<rect x="2" y="5" width="20" height="14" rx="2"></rect><path d="M2 10h20"></path>' . $c,
             // A key, for Access.
             'access'        => $o . '<circle cx="7.5" cy="15.5" r="3.5"></circle><path d="M10 13L20 3M17 6l2 2M14 9l2 2"></path>' . $c,
+            // A person, for Customers.
+            'customers'     => $o . '<circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"></path>' . $c,
             'firewall'      => $o . '<path d="M3 5h18v14H3z"></path><path d="M3 10h18M9 5v5M15 10v9M6 14h12"></path>' . $c,
             'whitelist'     => $o . '<circle cx="12" cy="12" r="9"></circle><path d="M8 12l3 3 5-6"></path>' . $c,
             'blocklist'     => $o . '<circle cx="12" cy="12" r="9"></circle><path d="M6 6l12 12"></path>' . $c,

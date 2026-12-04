@@ -79,7 +79,7 @@ $mshield_dirty = scoring_profiles::hand_tuned_count();
              widened to four text labels. The knob carries the colour of what
              the profile does, borrowed from the risk levels. */ ?>
     <div class="mshield-tri is-full at-<?php echo esc_attr( $mshield_now ); ?>"
-         role="radiogroup" aria-label="<?php esc_attr_e( 'Scoring Profile', 'mighty-shield' ); ?>">
+         role="group" aria-label="<?php esc_attr_e( 'Scoring Profile', 'mighty-shield' ); ?>">
 
         <span class="ms-knob" aria-hidden="true"></span>
 
@@ -94,8 +94,8 @@ $mshield_dirty = scoring_profiles::hand_tuned_count();
             ?>
             <a href="<?php echo esc_url( $mshield_url ); ?>"
                class="ms-opt<?php echo $mshield_is ? ' is-now' : ''; ?>"
-               role="radio"
-               aria-checked="<?php echo $mshield_is ? 'true' : 'false'; ?>"
+               <?php /* A link that is current, not a radio. See hero.php. */ ?>
+               <?php echo $mshield_is ? 'aria-current="true"' : ''; ?>
                data-tone="<?php echo esc_attr( $mshield_key ); ?>"
                title="<?php echo esc_attr( $mshield_copy[ $mshield_key ]['blurb'] ); ?>"
                <?php /* Read by initScoringProfile(), which asks before overwriting hand-tuned rows. */ ?>
@@ -110,10 +110,20 @@ $mshield_dirty = scoring_profiles::hand_tuned_count();
            moment a row stops matching the active profile, so it is a span with
            nothing to click rather than a fourth choice. */
         ?>
+        <?php /* No ARIA on it at all now. Under radiogroup semantics this had
+                 to be a fourth radio that was somehow both unfocusable and
+                 disabled, which is why it sat outside the group's focus order
+                 and announced as a control nobody could reach. As a plain span
+                 it is what the note above says it is: a state the page
+                 reports. When it IS the state, a screen-reader-only word says
+                 so, because the knob sliding under it is not available to
+                 anyone who cannot see it. */ ?>
         <span class="ms-opt is-static<?php echo $mshield_tuned ? ' is-now' : ''; ?>"
-              role="radio" aria-checked="<?php echo $mshield_tuned ? 'true' : 'false'; ?>"
-              aria-disabled="true" data-tone="custom"
+              data-tone="custom"
               title="<?php echo esc_attr( $mshield_copy['custom']['blurb'] ); ?>">
+            <?php if( $mshield_tuned ) : ?>
+                <span class="screen-reader-text"><?php esc_html_e( 'Current: ', 'mighty-shield' ); ?></span>
+            <?php endif; ?>
             <?php echo esc_html( $mshield_copy['custom']['label'] ); ?>
         </span>
 
@@ -133,7 +143,7 @@ $mshield_dirty = scoring_profiles::hand_tuned_count();
     <p class="description">
         <?php esc_html_e( 'Every order is rated from 1 to 100.', 'mighty-shield' ); ?>
         <a href="<?php echo esc_url( admin_url( 'admin.php?page=mighty-shield&tab=documentation#scoring' ) ); ?>">
-            <?php esc_html_e( 'How this works', 'mighty-shield' ); ?> &rarr;
+            <?php esc_html_e( 'How this works', 'mighty-shield' ); ?>
         </a>
     </p>
 
@@ -428,7 +438,7 @@ $mshield_dirty = scoring_profiles::hand_tuned_count();
                                                 <span><?php echo esc_html( $field['label'] ); ?></span>
 
                                                 <?php if( $field['type'] === 'radios' ) : ?>
-                                                    <?php admin_page::radios( $opt, $field['choices'], $val ); ?>
+                                                    <?php admin_page::radios( $opt, $field['choices'], $val, [], $field['label'] ); ?>
 
                                                 <?php elseif( $field['type'] === 'check' ) : ?>
                                                     <input type="checkbox" name="<?php echo esc_attr( $opt ); ?>" value="yes" <?php checked( $val === 'yes' ); ?> />
@@ -461,6 +471,100 @@ $mshield_dirty = scoring_profiles::hand_tuned_count();
                                                 <?php endif; ?>
                                             </<?php echo $tag; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $tag is 'div' or 'label', set above ?>>
                                         <?php endforeach; ?>
+
+                                        <?php /* The automatic threshold, shown and explained.
+                                                 Leaving this field at 0 hands the decision to a
+                                                 calculation, and an automatic number that nothing
+                                                 on screen accounts for is worse than a typed one:
+                                                 it moves on its own, and the merchant cannot tell
+                                                 whether it is sensible for their catalogue. */ ?>
+                                        <?php if( $key === 'high_value' ) :
+                                            $mshield_hv     = \MightyShield\Protection\order_signals::high_value_explained();
+                                            $mshield_enough = $mshield_hv['counted'] >= $mshield_hv['needed'];
+                                            /* wc_price() returns the currency symbol as an HTML
+                                               entity inside markup. Stripping the tags leaves the
+                                               entity, and esc_html() on that renders a literal
+                                               "&#036;500.00" on screen, so it is decoded back to
+                                               a character first and escaped once at the output. */
+                                            $mshield_money  = function( $amount ) {
+                                                if( ! function_exists( 'wc_price' ) ) {
+                                                    return number_format_i18n( (float) $amount, 2 );
+                                                }
+                                                return html_entity_decode(
+                                                    wp_strip_all_tags( wc_price( $amount ) ),
+                                                    ENT_QUOTES,
+                                                    get_bloginfo( 'charset' ) ?: 'UTF-8'
+                                                );
+                                            };
+                                            ?>
+                                            <div class="mshield-sig-note">
+                                                <p>
+                                                    <?php
+                                                    printf(
+                                                        /* translators: 1: a percentile, e.g. 95th. 2: a number of days. */
+                                                        esc_html__( 'Left at 0, MightyShield works this out from your own completed orders: the %1$s percentile of the last %2$s days, so about nineteen in twenty of your orders sit at or below it. A percentile rather than a multiple of your average, because one unusually large order drags an average far enough that nothing looks large afterwards. It is recalculated once a day.', 'mighty-shield' ),
+                                                        esc_html( $mshield_hv['percent'] . 'th' ),
+                                                        esc_html( number_format_i18n( $mshield_hv['window'] ) )
+                                                    );
+                                                    ?>
+                                                </p>
+
+                                                <div class="mshield-kv">
+                                                    <span class="k"><?php esc_html_e( 'In force now', 'mighty-shield' ); ?></span>
+                                                    <span>
+                                                        <span class="mshield-readout"><?php echo esc_html( $mshield_money( $mshield_hv['value'] ) ); ?></span>
+                                                        <?php if( $mshield_hv['source'] === 'configured' ) : ?>
+                                                            <span class="mshield-hint"><?php esc_html_e( 'The figure you typed above.', 'mighty-shield' ); ?></span>
+                                                        <?php elseif( $mshield_hv['source'] === 'learned' ) : ?>
+                                                            <span class="mshield-hint"><?php esc_html_e( 'Worked out from your orders.', 'mighty-shield' ); ?></span>
+                                                        <?php else : ?>
+                                                            <span class="mshield-hint"><?php esc_html_e( 'A stand-in, until there are enough orders to learn from.', 'mighty-shield' ); ?></span>
+                                                        <?php endif; ?>
+                                                    </span>
+
+                                                    <span class="k"><?php esc_html_e( 'From your orders', 'mighty-shield' ); ?></span>
+                                                    <span>
+                                                        <?php if( $mshield_hv['learned'] > 0 ) : ?>
+                                                            <span class="mshield-readout"><?php echo esc_html( $mshield_money( $mshield_hv['learned'] ) ); ?></span>
+                                                            <?php if( $mshield_hv['source'] === 'configured' ) : ?>
+                                                                <span class="mshield-hint"><?php esc_html_e( 'Not in use while a figure is typed above. Clear the field to use this instead.', 'mighty-shield' ); ?></span>
+                                                            <?php endif; ?>
+                                                        <?php elseif( ! $mshield_enough ) : ?>
+                                                            <span class="mshield-hint">
+                                                                <?php
+                                                                printf(
+                                                                    /* translators: 1: completed orders counted so far. 2: how many are needed. */
+                                                                    esc_html__( 'Not yet: %1$s of the %2$s completed orders needed before a percentile means anything.', 'mighty-shield' ),
+                                                                    esc_html( number_format_i18n( $mshield_hv['counted'] ) ),
+                                                                    esc_html( number_format_i18n( $mshield_hv['needed'] ) )
+                                                                );
+                                                                ?>
+                                                            </span>
+                                                        <?php else : ?>
+                                                            <span class="mshield-hint"><?php esc_html_e( 'Not worked out yet. It runs with the daily cleanup.', 'mighty-shield' ); ?></span>
+                                                        <?php endif; ?>
+                                                    </span>
+
+                                                    <span class="k"><?php esc_html_e( 'Last worked out', 'mighty-shield' ); ?></span>
+                                                    <span>
+                                                        <?php if( $mshield_hv['updated'] > 0 ) : ?>
+                                                            <span class="mshield-hint">
+                                                                <?php
+                                                                printf(
+                                                                    /* translators: 1: a human time difference, e.g. "2 hours". 2: a number of completed orders. */
+                                                                    esc_html__( '%1$s ago, from %2$s completed orders.', 'mighty-shield' ),
+                                                                    esc_html( human_time_diff( $mshield_hv['updated'] ) ),
+                                                                    esc_html( number_format_i18n( $mshield_hv['counted'] ) )
+                                                                );
+                                                                ?>
+                                                            </span>
+                                                        <?php else : ?>
+                                                            <span class="mshield-hint"><?php esc_html_e( 'Never. It runs with the daily cleanup, so if that is not running, nothing here has been counted.', 'mighty-shield' ); ?></span>
+                                                        <?php endif; ?>
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        <?php endif; ?>
 
                                         <?php /* An action, not a setting, so it is called here rather
                                                  than added to signals::SETTINGS, where the group save

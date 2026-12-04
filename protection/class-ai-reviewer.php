@@ -158,7 +158,7 @@ class ai_reviewer {
         // declined card -- the block checkout runs this hook on every PUT that
         // updates it, which is every field the shopper edits, and each one
         // was a paid call to the model for the same order.
-        if( $request instanceof \WP_REST_Request && $request->get_method() !== 'POST' ) return;
+        if( ! store_api::is_placing( $request ) ) return;
 
         $this->review( self::snapshot_from_order( $order ), $order );
 
@@ -435,7 +435,11 @@ class ai_reviewer {
         $order->add_order_note( 'MightyShield: ' . $note );
         $order->save();
 
-        if( settings::get( 'mshield_ai_notify_admin' ) === 'yes' ) {
+        // Through alerts_enabled(), so the per-notification switch on the
+        // Logs tab reaches this one too. It used to read the master option
+        // directly, which is why it was the only alert that could not be
+        // turned off on its own.
+        if( settings::alerts_enabled( 'ai_order' ) ) {
             self::notify_admin( $order, $pending['rating'], $pending['reasons'] );
         }
 
@@ -831,7 +835,13 @@ class ai_reviewer {
             if( (int) $row['chargeback_count'] > 0 ) $bad[] = sprintf( '%d chargeback(s)', (int) $row['chargeback_count'] );
             if( (int) $row['denied_count'] > 0 )     $bad[] = sprintf( '%d denied in review', (int) $row['denied_count'] );
             if( (int) $row['refund_count'] > 0 )     $bad[] = sprintf( '%d refunded', (int) $row['refund_count'] );
-            if( $refused > 0 )                       $bad[] = sprintf( '%d checkout(s) refused before an order existed', $refused );
+            // Only refusals that still count. They fade (3.1.0), and they are
+            // the plugin's own decisions rather than anybody's verdict -- said
+            // so, because a model handed "refused 12 times" as evidence drags
+            // the score down, which is a refusal, which is the loop.
+            if( $refused > 0 && entities::refusal_penalty( $row ) > 0 ) {
+                $bad[] = sprintf( '%d recent checkout(s) refused automatically by this plugin before an order existed (not a reviewer\'s verdict)', $refused );
+            }
 
             if( $paid <= 0 && empty( $bad ) ) continue;
 
@@ -845,6 +855,15 @@ class ai_reviewer {
 
             $lines[] = $line;
 
+        }
+
+        // A reviewer's word outranks the arithmetic above: say so plainly.
+        $pass = entities::active_pass( $identities );
+        if( $pass ) {
+            $lines[] = sprintf(
+                'A human reviewer marked this customer as trusted until %s after checking them.',
+                gmdate( 'Y-m-d', (int) $pass['until'] )
+            );
         }
 
         return empty( $lines ) ? '' : implode( "\n", $lines ) . "\n";
@@ -1002,7 +1021,7 @@ class ai_reviewer {
         );
 
         wp_mail(
-            settings::notification_recipients(),
+            settings::notification_recipients( 'ai_order' ),
             sprintf(
                 /* translators: 1: order number, 2: rating out of 100. */
                 __( '[MightyShield] AI rated order #%1$d at %2$d/100', 'mighty-shield' ),

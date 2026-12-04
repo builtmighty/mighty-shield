@@ -126,8 +126,16 @@ class settings {
         'mshield_level_elevated_ai'         => 'yes',
         'mshield_level_high_ai'             => 'yes',
         'mshield_tarpit_enabled'            => 'yes',
-        'mshield_tarpit_min_ms'             => 3000,
-        'mshield_tarpit_max_ms'             => 8000,
+        // 400-1500ms, because that is what a real gateway decline costs.
+        //
+        // The point of the stall is that a refusal should be indistinguishable
+        // from a decline. The old 3000-8000 was nowhere near a decline, so it
+        // announced itself to anything timing the response -- and it held a
+        // PHP worker for up to eight seconds while doing it, which under a
+        // card-testing flood took whole sites down. Shorter is both better
+        // camouflage and cheaper. See response::tarpit().
+        'mshield_tarpit_min_ms'             => 400,
+        'mshield_tarpit_max_ms'             => 1500,
         'mshield_refusal_note'              => '',
 
         // AI Detection.
@@ -146,7 +154,7 @@ class settings {
         //   through the post-payment route instead.
         'mshield_ai_mode'                   => 'inline',
         'mshield_ai_anthropic_key'          => '',
-        'mshield_ai_anthropic_model'        => 'claude-sonnet-5-5',
+        'mshield_ai_anthropic_model'        => 'claude-haiku-5-5',
         'mshield_ai_openai_key'             => '',
         'mshield_ai_openai_org'             => '',
         'mshield_ai_openai_model'           => 'gpt-6-luna',
@@ -197,6 +205,63 @@ class settings {
     ];
 
     /**
+     * The options worth loading on every request.
+     *
+     * An allowlist, not a denylist, and that direction is the point: there are
+     * about 210 mshield_ options once the Scoring tab has been saved once --
+     * 57 checks times three -- and a list of the ones to EXCLUDE would have to
+     * be updated every time a check is added, and would be wrong the first
+     * time somebody forgot. uninstall.php makes the same argument about
+     * matching by prefix rather than naming every option: the list it replaced
+     * "had already fallen about twenty entries behind".
+     *
+     * These are the options read on an ordinary front-end request, which is
+     * the only thing autoload is for. Every one of them is read in a
+     * constructor that init.php runs on every request where WooCommerce is
+     * active -- a scoring weight is not, and has no business in alloptions on
+     * a product page.
+     *
+     * Several are read only once their feature is switched on (the Smarty
+     * credentials behind mshield_smarty_enabled, the captcha keys behind the
+     * provider). They are listed anyway: when the feature IS on they are read
+     * on every request, and the cost of a wrong inclusion is one row, while
+     * the cost of a wrong exclusion is a query on every page of a live store.
+     *
+     * @since   3.1.0
+     */
+    const AUTOLOAD = [
+        'mshield_enabled',                  // mighty-shield.php, the master switch
+        'mshield_block_store_api',          // api_firewall
+        'mshield_store_api_checks',         // store_api
+        'mshield_ai_enabled',               // ai_reviewer, ai_async
+        'mshield_ai_mode',                  // ai_async
+        'mshield_captcha_provider',         // captcha
+        'mshield_captcha_site_key',         // captcha, once a provider is set
+        'mshield_captcha_secret_key',       // captcha, once a provider is set
+        'mshield_timing_enabled',           // checkout_timing
+        'mshield_fingerprint_enabled',      // device_fingerprint
+        'mshield_honeypot_enabled',         // honeypot
+        'mshield_zip_state_enabled',        // zip_state_validator
+        'mshield_smarty_enabled',           // smarty_address_verifier
+        'mshield_smarty_auth_id',           // smarty, once enabled
+        'mshield_smarty_auth_token',        // smarty, once enabled
+    ];
+
+    /**
+     * Whether an option earns a place in alloptions.
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $key
+     * @return  bool
+     */
+    public static function autoloads( $key ) {
+
+        return \in_array( $key, self::AUTOLOAD, true );
+
+    }
+
+    /**
      * Get a setting value with default fallback.
      *
      * @since   1.0.0
@@ -227,7 +292,9 @@ class settings {
      */
     public static function update( $key, $value ) {
 
-        return update_option( $key, $value );
+        // Explicit, and stated here rather than left to WordPress's default,
+        // which is to autoload anything new. See AUTOLOAD.
+        return update_option( $key, $value, self::autoloads( $key ) );
 
     }
 
@@ -254,24 +321,139 @@ class settings {
      *
      * @return  bool
      */
-    public static function alerts_enabled() {
+    /**
+     * The things MightyShield will email about.
+     *
+     * One switch and one address list used to cover all six, which meant a
+     * merchant who wanted to stop being told about every held order also
+     * stopped being told that the bot challenge had been failing open for a
+     * week. The two are not the same kind of message: the first is routine
+     * work, the second is the plugin saying it is not protecting the store.
+     *
+     * 'routine' marks the ones that fire on ordinary traffic and can be
+     * frequent; the rest are faults and should usually stay on.
+     *
+     * @since   3.1.0
+     */
+    const NOTIFICATIONS = [
 
-        return self::get( 'mshield_ai_notify_admin' ) === 'yes';
+        'order_rated' => [
+            'label'   => 'An order was held or refused',
+            'desc'    => 'Sent when the rating leads to an action you have set. On a busy store this is the most frequent message here.',
+            'routine' => true,
+        ],
+
+        'ai_order' => [
+            'label'   => 'The AI review rated an order',
+            'desc'    => 'Sent when the model returns a rating worth telling you about. Only ever fires when AI review is switched on.',
+            'routine' => true,
+        ],
+
+        'attack' => [
+            'label'   => 'The store may be under a card-testing attack',
+            'desc'    => 'Sent once when declines across the whole store spike far above normal.',
+            'routine' => false,
+        ],
+
+        'ai_degraded' => [
+            'label'   => 'AI review is unavailable',
+            'desc'    => 'Sent when the model provider stops answering. Orders go through unreviewed while this lasts, and nothing at checkout shows it, so this is the only warning you get.',
+            'routine' => false,
+        ],
+
+        'challenge_degraded' => [
+            'label'   => 'The bot challenge is misconfigured',
+            'desc'    => 'Sent when your provider rejects the secret key. The challenge fails open rather than blocking checkout, so the store keeps selling and stops being defended.',
+            'routine' => false,
+        ],
+
+        'address_degraded' => [
+            'label'   => 'Address verification is degraded',
+            'desc'    => 'Sent when the address service stops answering. Address checks are skipped while this lasts.',
+            'routine' => false,
+        ],
+
+    ];
+
+    /**
+     * Whether to send a given kind of notification.
+     *
+     * The master switch still wins, so a merchant who turns everything off
+     * gets nothing and the per-kind rows become irrelevant rather than
+     * contradictory. Called with no argument it answers for the master switch
+     * alone, which is how every caller behaved before per-kind settings
+     * existed.
+     *
+     * A kind defaults to ON. A new notification added in a later release
+     * should start out sent, not silently withheld from every store that
+     * upgraded before it existed.
+     *
+     * @since   1.0.0
+     *
+     * @param   string  $kind   A key of NOTIFICATIONS, or '' for the master switch.
+     * @return  bool
+     */
+    public static function alerts_enabled( $kind = '' ) {
+
+        if( self::get( 'mshield_ai_notify_admin' ) !== 'yes' ) return false;
+
+        if( $kind === '' || ! isset( self::NOTIFICATIONS[ $kind ] ) ) return true;
+
+        return get_option( 'mshield_notify_' . $kind, 'yes' ) !== 'no';
 
     }
 
-    public static function notification_recipients() {
+    /**
+     * Who to send a given kind of notification to.
+     *
+     * A kind with its own list uses it; everything else uses the default list;
+     * an empty default falls back to the site admin, so a notification is
+     * never silently addressed to nobody.
+     *
+     * Routing matters as much as the switch: "the challenge is misconfigured"
+     * wants whoever maintains the site, and "an order was held" wants whoever
+     * works the queue. Those are rarely the same person.
+     *
+     * @since   1.0.0
+     *
+     * @param   string  $kind   A key of NOTIFICATIONS, or '' for the default list.
+     * @return  string[]
+     */
+    public static function notification_recipients( $kind = '' ) {
 
-        $emails = [];
+        if( $kind !== '' && isset( self::NOTIFICATIONS[ $kind ] ) ) {
 
-        foreach( explode( ',', (string) self::get( 'mshield_ai_notify_emails' ) ) as $email ) {
-
-            $email = trim( $email );
-            if( ! empty( $email ) && is_email( $email ) ) $emails[] = $email;
+            $own = self::parse_emails( (string) get_option( 'mshield_notify_' . $kind . '_emails', '' ) );
+            if( ! empty( $own ) ) return $own;
 
         }
 
+        $emails = self::parse_emails( (string) self::get( 'mshield_ai_notify_emails' ) );
+
         return empty( $emails ) ? [ get_option( 'admin_email' ) ] : $emails;
+
+    }
+
+    /**
+     * A comma-separated list of addresses, as addresses.
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $raw
+     * @return  string[]
+     */
+    private static function parse_emails( $raw ) {
+
+        $out = [];
+
+        foreach( explode( ',', $raw ) as $email ) {
+
+            $email = trim( $email );
+            if( $email !== '' && is_email( $email ) ) $out[] = $email;
+
+        }
+
+        return $out;
 
     }
 

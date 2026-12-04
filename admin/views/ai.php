@@ -13,10 +13,16 @@ use MightyShield\Admin\admin_page;
 
 $provider    = settings::get( 'mshield_ai_provider' );
 
-// Hide rows that do not apply to the current selection. Rendered server-side so
-// there is no flash of the wrong fields before the inline script runs.
-$hide        = ' style="display:none;"';
-$hide_p      = function( $key ) use ( $provider, $hide ) { return $provider === $key ? '' : $hide; };
+// Hide rows that do not apply to the current selection. Still rendered
+// server-side, so there is no flash of the wrong fields before scripts run.
+//
+// The [hidden] attribute rather than an inline display:none, and a
+// data-ms-show-when attribute rather than a page-local script: initReveal()
+// in mshield-admin.js watches the named control and toggles these. Three
+// copies of that script had been written out, one per settings view.
+$hide_p      = function( $key ) use ( $provider ) {
+    return ' data-ms-show-when="mshield_ai_provider:' . esc_attr( $key ) . '"' . ( $provider === $key ? '' : ' hidden' );
+};
 
 // One dropdown per provider, each in that provider's row, so the choices
 // change with the provider selected above. A saved id that is no longer on
@@ -65,7 +71,7 @@ $model_select = function( $key ) {
                     <?php admin_page::radios( 'mshield_ai_mode', [
                         'inline' => __( 'During checkout', 'mighty-shield' ),
                         'async'  => __( 'Just after checkout', 'mighty-shield' ),
-                    ], settings::get( 'mshield_ai_mode' ) ); ?>
+                    ], settings::get( 'mshield_ai_mode' ), [], __( 'When to review', 'mighty-shield' ) ); ?>
                     <span class="mshield-hint"><?php esc_html_e( 'Reviewing during checkout is the only way to hold a card before it is charged. Reviewing just after keeps a slow provider out of the shopper\'s way; a held order is put on hold moments later instead.', 'mighty-shield' ); ?></span>
                 </td>
             </tr>
@@ -83,7 +89,7 @@ $model_select = function( $key ) {
                         'anthropic' => __( 'Anthropic (Claude)', 'mighty-shield' ),
                         'openai'    => __( 'OpenAI', 'mighty-shield' ),
                         'gemini'    => __( 'Google Gemini', 'mighty-shield' ),
-                    ], $provider ); ?>
+                    ], $provider, [], __( 'AI provider', 'mighty-shield' ) ); ?>
                     <p class="description"><?php esc_html_e( 'Only the selected provider\'s credentials are used. Keys for the others stay saved if you switch back.', 'mighty-shield' ); ?></p>
                 </td>
             </tr>
@@ -129,9 +135,9 @@ $model_select = function( $key ) {
                 </td>
             </tr>
             <tr class="mshield-ai-p-openai"<?php echo $hide_p( 'openai' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- returns '' or the literal style attribute defined at the top of this file ?>>
-                <th scope="row"><?php esc_html_e( 'Organization ID', 'mighty-shield' ); ?></th>
+                <th scope="row"><label for="mshield_ai_openai_org"><?php esc_html_e( 'Organization ID', 'mighty-shield' ); ?></label></th>
                 <td>
-                    <input type="text" name="mshield_ai_openai_org" value="<?php echo esc_attr( settings::get( 'mshield_ai_openai_org' ) ); ?>" class="regular-text" />
+                    <input type="text" name="mshield_ai_openai_org" id="mshield_ai_openai_org" value="<?php echo esc_attr( settings::get( 'mshield_ai_openai_org' ) ); ?>" class="regular-text" />
                     <p class="description"><?php esc_html_e( 'Optional. Only needed if your key belongs to more than one organization.', 'mighty-shield' ); ?></p>
                 </td>
             </tr>
@@ -207,7 +213,7 @@ $model_select = function( $key ) {
                     <?php admin_page::radios( 'mshield_ai_direction', [
                         'lower' => __( 'Only lower the trust rating', 'mighty-shield' ),
                         'both'  => __( 'Lower or raise the trust rating', 'mighty-shield' ),
-                    ], settings::get( 'mshield_ai_direction' ) ); ?>
+                    ], settings::get( 'mshield_ai_direction' ), [], __( 'How the rating is used', 'mighty-shield' ) ); ?>
                 </td>
             </tr>
             <tr>
@@ -246,26 +252,3 @@ $model_select = function( $key ) {
     <?php admin_page::save_bar(); ?>
 </form>
 
-<script>
-( function() {
-    var providers = [ 'anthropic', 'openai', 'gemini' ];
-
-    function show( el, on ) { el.style.display = on ? '' : 'none'; }
-
-    function syncProvider() {
-        var checked = document.querySelector( 'input[name="mshield_ai_provider"]:checked' );
-        var value   = checked ? checked.value : 'anthropic';
-        providers.forEach( function( key ) {
-            document.querySelectorAll( '.mshield-ai-p-' + key ).forEach( function( row ) {
-                show( row, key === value );
-            } );
-        } );
-    }
-
-    document.querySelectorAll( 'input[name="mshield_ai_provider"]' ).forEach( function( input ) {
-        input.addEventListener( 'change', syncProvider );
-    } );
-
-    syncProvider();
-} )();
-</script>

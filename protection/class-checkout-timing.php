@@ -181,11 +181,15 @@ class checkout_timing {
      * Empty when there is no session to bind to, so a token issued in that
      * state still verifies rather than costing a real shopper trust.
      *
+     * Public because device_fingerprint binds its own marker to the same
+     * value. Two definitions of "this visitor's session" would be two things
+     * that could drift apart.
+     *
      * @since   3.0.0
      *
      * @return  string
      */
-    private static function session_key() {
+    public static function session_key() {
 
         if( ! function_exists( 'WC' ) || ! WC()->session || ! method_exists( WC()->session, 'get_customer_id' ) ) return '';
 
@@ -233,13 +237,57 @@ class checkout_timing {
         if( function_exists( 'WC' ) && WC()->session && method_exists( WC()->session, 'get' ) ) {
 
             $spent = (int) WC()->session->get( 'mshield_ct_spent' );
-            if( (int) $ts <= $spent ) return $seen[ $token ] = null;
 
-            WC()->session->set( 'mshield_ct_spent', (int) $ts );
+            if( (int) $ts <= $spent ) {
+
+                // 3.1.0: except once, for the token of an attempt that was
+                // refused. Neither checkout issues a new token after an error
+                // -- the classic field is outside the refreshed fragments, and
+                // the block checkout mints once per page load -- so the
+                // customer's retry, the one the refusal asked for, came back
+                // "missing or invalid" and cost them more. The elapsed time is
+                // still measured from the original page load, so the credit
+                // cannot make a fast submit look slow.
+                if( (int) WC()->session->get( 'mshield_ct_retry' ) !== (int) $ts ) return $seen[ $token ] = null;
+
+                WC()->session->set( 'mshield_ct_retry', 0 );
+
+            } else {
+                WC()->session->set( 'mshield_ct_spent', (int) $ts );
+            }
 
         }
 
+        self::$verified_ts = (int) $ts;
+
         return $seen[ $token ] = $elapsed;
+
+    }
+
+    /**
+     * Issue time of the token verified on this request, or 0.
+     *
+     * @since   3.1.0
+     *
+     * @var     int
+     */
+    private static $verified_ts = 0;
+
+    /**
+     * This checkout attempt was refused: let its token be used once more.
+     *
+     * Called by the risk recorder when it refuses. Session-bound and single
+     * use: one retry per refusal, and refusals are themselves recorded, so a
+     * script gains nothing it could repeat cheaply.
+     *
+     * @since   3.1.0
+     */
+    public static function allow_retry() {
+
+        if( self::$verified_ts <= 0 ) return;
+        if( ! function_exists( 'WC' ) || ! WC()->session || ! method_exists( WC()->session, 'set' ) ) return;
+
+        WC()->session->set( 'mshield_ct_retry', self::$verified_ts );
 
     }
 

@@ -28,6 +28,8 @@ defined( 'ABSPATH' ) || exit;
 use MightyShield\Includes\ai_capture;
 use MightyShield\Includes\ai_client;
 use MightyShield\Includes\db;
+use MightyShield\Includes\customer_standing;
+use MightyShield\Includes\entities;
 use MightyShield\Includes\ip_utils;
 use MightyShield\Includes\rescore;
 use MightyShield\Includes\response;
@@ -235,7 +237,10 @@ class order_panel {
             $this->render_rate( $order );
         }
 
+        $this->render_attempts( $order );
+
         $this->render_verdict( $order );
+        $this->render_standing( $order );
         $this->render_actions( $order );
 
         echo '</div>';
@@ -350,6 +355,71 @@ class order_panel {
         }
 
         echo '</ul>';
+
+    }
+
+    /**
+     * Earlier checkout attempts on this same order, newest first.
+     *
+     * WooCommerce reuses a pending order when the shopper tries again, and
+     * the rating above is only the latest attempt's. Collapsed, because the
+     * latest is what is being decided on; the earlier ones explain how the
+     * order got here -- a postcode corrected, a card declined.
+     *
+     * @since   3.1.0
+     *
+     * @param   \WC_Order   $order
+     */
+    private function render_attempts( $order ) {
+
+        $history = $order->get_meta( '_mshield_attempts' );
+        if( ! is_array( $history ) || empty( $history ) ) return;
+
+        echo '<details class="ms-attempts">';
+
+        printf(
+            '<summary>%s</summary>',
+            esc_html( sprintf(
+                /* translators: %d: number of earlier attempts. */
+                _n( '%d earlier attempt on this order', '%d earlier attempts on this order', count( $history ), 'mighty-shield' ),
+                count( $history )
+            ) )
+        );
+
+        foreach( array_reverse( $history ) as $attempt ) {
+
+            if( ! is_array( $attempt ) ) continue;
+
+            $at    = (string) ( $attempt['at'] ?? '' );
+            $level = (string) ( $attempt['level'] ?? '' );
+
+            printf(
+                '<p class="ms-attempt-head"><span class="mshield-mono">%s</span> %s</p>',
+                esc_html( $at !== '' ? wp_date( 'M j, H:i', (int) strtotime( $at . ' UTC' ) ) : '—' ),
+                esc_html( sprintf(
+                    /* translators: 1: trust rating, 2: risk level label. */
+                    __( '%1$s/100 · %2$s', 'mighty-shield' ),
+                    number_format_i18n( (float) ( $attempt['trust'] ?? 0 ) ),
+                    $level !== '' ? risk_levels::label( $level ) : __( 'Unrated', 'mighty-shield' )
+                ) )
+            );
+
+            $reasons = isset( $attempt['reasons'] ) && is_array( $attempt['reasons'] ) ? $attempt['reasons'] : [];
+
+            if( empty( $reasons ) ) {
+                printf( '<p class="ms-quiet">%s</p>', esc_html__( 'Nothing tripped.', 'mighty-shield' ) );
+                continue;
+            }
+
+            echo '<ul class="ms-reasons">';
+            foreach( $reasons as $reason ) {
+                printf( '<li><span class="ms-detail"><span class="ms-why">%s</span></span></li>', esc_html( (string) $reason ) );
+            }
+            echo '</ul>';
+
+        }
+
+        echo '</details>';
 
     }
 
@@ -470,6 +540,104 @@ class order_panel {
             esc_html( $current === ''
                 ? __( 'Telling MightyShield how this order turned out is what teaches it. It weighs your answer against future orders from the same customer, address, card or network.', 'mighty-shield' )
                 : __( 'Change this any time. Switching the verdict takes back whatever the previous one did to this customer\'s standing.', 'mighty-shield' ) )
+        );
+
+        echo '</div>';
+
+    }
+
+    /**
+     * The customer behind the order: refused, trusted, or neither.
+     *
+     * The verdict above is about this order. What actually keeps a real
+     * customer out is what they carry from attempts that never became an
+     * order, and until now nothing on this screen showed it -- a reviewer
+     * could mark an order Clean and have no way to see that its customer
+     * was still going to be refused.
+     *
+     * @since   3.1.0
+     *
+     * @param   \WC_Order   $order
+     */
+    private function render_standing( $order ) {
+
+        $sets = customer_standing::sets_for_order( $order );
+        $set  = $sets[0] ?? [];
+
+        $rows    = empty( $set ) ? [] : entities::get_many( array_intersect_key( $set, array_flip( entities::FORGIVE_TYPES ) ) );
+        $pass    = entities::active_pass( $set );
+        $refused = 0;
+        $bad     = false;
+
+        foreach( $rows as $row ) {
+            if( entities::refusal_penalty( $row ) <= 0 ) continue;
+            $refused = max( $refused, (int) $row['refused_count'] );
+            if( entities::effective_reputation( $row ) <= entities::BAD_REPUTATION ) $bad = true;
+        }
+
+        echo '<div class="ms-standing">';
+
+        printf( '<span class="ms-eyebrow">%s</span>', esc_html__( 'Customer', 'mighty-shield' ) );
+
+        echo '<p class="ms-standing-pills">';
+
+        if( $pass ) {
+            printf(
+                '<span class="mshield-pill is-ok"><span class="dot"></span>%s</span>',
+                esc_html( sprintf(
+                    /* translators: %s: date. */
+                    __( 'Trusted until %s', 'mighty-shield' ),
+                    wp_date( get_option( 'date_format' ), (int) $pass['until'] )
+                ) )
+            );
+        }
+
+        if( $refused > 0 ) {
+            printf(
+                '<span class="mshield-pill %s"><span class="dot"></span>%s</span>',
+                $bad ? 'is-danger' : 'is-warn',
+                esc_html( sprintf(
+                    /* translators: %d: number of refused checkouts. */
+                    _n( '%d refused checkout', '%d refused checkouts', $refused, 'mighty-shield' ),
+                    $refused
+                ) )
+            );
+        }
+
+        if( ! $pass && $refused === 0 ) {
+            printf( '<span class="mshield-pill is-muted">%s</span>', esc_html__( 'No refusals on record', 'mighty-shield' ) );
+        }
+
+        echo '</p>';
+
+        echo '<p class="ms-buttons">';
+
+        if( $refused > 0 ) {
+            printf(
+                '<a href="%s" class="button">%s</a>',
+                esc_url( self::action_url( $order, 'forgive' ) ),
+                esc_html__( 'Clear refused checkouts', 'mighty-shield' )
+            );
+        }
+
+        printf(
+            '<a href="%s" class="button">%s</a>',
+            esc_url( add_query_arg( [
+                'page'  => 'mighty-shield',
+                'tab'   => 'customers',
+                'email' => rawurlencode( (string) $order->get_billing_email() ),
+                'phone' => rawurlencode( (string) $order->get_billing_phone() ),
+            ], admin_url( 'admin.php' ) ) ),
+            esc_html__( 'Look up customer', 'mighty-shield' )
+        );
+
+        echo '</p>';
+
+        printf(
+            '<span class="mshield-hint">%s</span>',
+            esc_html( $bad
+                ? __( 'Refused checkouts have given this customer a poor history, which is usually enough to refuse their next attempt. Marking this order Clean clears them and trusts the customer.', 'mighty-shield' )
+                : __( 'Marking an order Clean clears the customer\'s refused checkouts and trusts them: a checkout that would be refused is held for review instead.', 'mighty-shield' ) )
         );
 
         echo '</div>';
@@ -808,7 +976,7 @@ class order_panel {
 
         $order = wc_get_order( $order_id );
 
-        $allowed = [ 'rate', 'verdict_clean', 'verdict_fraud', 'approve', 'block' ];
+        $allowed = [ 'rate', 'verdict_clean', 'verdict_fraud', 'approve', 'block', 'forgive' ];
 
         // instanceof, not truthiness: wc_get_order() hands back a
         // WC_Order_Refund for a refund id, which has no billing email, no
@@ -846,6 +1014,10 @@ class order_panel {
 
                 case 'approve':
                     $notice = $this->approve( $order );
+                    break;
+
+                case 'forgive':
+                    $notice = $this->forgive( $order );
                     break;
 
                 default:
@@ -928,14 +1100,72 @@ class order_panel {
 
         $changed = \MightyShield\Protection\outcomes::set_manual( $order, $verdict );
 
+        // Clean a second time still means something. The verdict is already
+        // recorded, so its reputation is not given twice -- but the customer
+        // may have been refused again since, and a reviewer clicking Clean on
+        // an order they have already cleared is asking for exactly this.
+        if( ! $changed && $verdict === 'clean' ) {
+
+            $standing = customer_standing::clear_order( $order );
+            $until    = customer_standing::trust_order( $order );
+
+            $order->add_order_note( 'MightyShield: ' . \MightyShield\Protection\outcomes::clean_note( $standing, $until ) );
+
+            return [ __( 'Already marked clean. Cleared the customer\'s refused checkouts again and renewed their trusted-customer pass.', 'mighty-shield' ), 'success' ];
+
+        }
+
         if( ! $changed ) {
             return [ __( 'That was already the recorded verdict.', 'mighty-shield' ), 'success' ];
         }
 
         return [ $verdict === 'fraud'
-            ? __( 'Marked as fraud. MightyShield will weigh this against future orders from the same customer, address, card or network.', 'mighty-shield' )
-            : __( 'Marked as clean. Any penalty this order placed on the customer has been taken back.', 'mighty-shield' ),
+            ? __( 'Marked as fraud. MightyShield will weigh this against future orders from the same customer, address, card or network, and any trusted-customer pass has ended.', 'mighty-shield' )
+            : __( 'Marked as clean. The customer\'s refused checkouts were cleared and they are trusted: a checkout that would be refused is held for review instead.', 'mighty-shield' ),
             'success' ];
+
+    }
+
+    /**
+     * Clear the refusals held against this order's customer.
+     *
+     * The verdict and the pass are left as they are: this is for a customer a
+     * reviewer has not decided about yet, or one already trusted who has been
+     * refused again.
+     *
+     * @since   3.1.0
+     *
+     * @param   \WC_Order   $order
+     * @return  array   [ message, type ]
+     */
+    private function forgive( $order ) {
+
+        $standing = customer_standing::clear_order( $order );
+
+        $msg = $standing['identities'] > 0
+            ? __( 'Cleared this customer\'s refused checkouts. Their next checkout is scored on its own.', 'mighty-shield' )
+            : __( 'There were no refused checkouts to clear.', 'mighty-shield' );
+
+        if( ! empty( $standing['unblocked'] ) ) {
+            $msg .= ' ' . sprintf(
+                /* translators: %s: blocked values, e.g. an IP address. */
+                __( 'Removed from the blocklist: %s.', 'mighty-shield' ),
+                implode( ', ', $standing['unblocked'] )
+            );
+        }
+
+        $order->add_order_note( 'MightyShield: ' . $msg . ' (' . \MightyShield\Protection\outcomes::acting_user() . ')' );
+
+        db::log_event(
+            ip_utils::order_ip( $order ),
+            'outcome',
+            'flagged',
+            sprintf( 'Order #%d: customer\'s refused checkouts cleared by a reviewer', $order->get_id() ),
+            '',
+            (int) $order->get_id()
+        );
+
+        return [ $msg, 'success' ];
 
     }
 
@@ -1206,6 +1436,15 @@ class order_panel {
         // has allowlisted: the blocklist would win, and the row would read as
         // a deliberate decision.
         if( ip_utils::is_private( $ip ) ) return false;
+
+        // Nor a relay exit. Blocking an iCloud Private Relay or WARP address
+        // locks out every unrelated shopper behind it, for good, while the
+        // fraudster just gets a new exit on the next request.
+        if( ip_utils::is_shared_egress( $ip ) ) {
+            $order->add_order_note( 'MightyShield: ' . __( 'The IP on this order was not added to the blocklist because it is a shared relay address (such as iCloud Private Relay or Cloudflare WARP) used by many other shoppers.', 'mighty-shield' ) );
+            return false;
+        }
+
         if( class_exists( '\MightyShield\Firewall\ip_whitelist' ) && ip_whitelist::is_whitelisted( $ip, 'firewall' ) ) return false;
 
         return (bool) ip_blocklist::add_ip(

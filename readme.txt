@@ -2,9 +2,9 @@
 Contributors: tylerjohnsondesign
 Donate link: https://builtmighty.com
 Tags: woocommerce, security, firewall, fraud, card-testing
-Requires at least: 6.5
+Requires at least: 6.6
 Tested up to: 7.1
-Stable tag: 3.0.1
+Stable tag: 3.1.0
 Requires PHP: 8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -192,6 +192,26 @@ MightyShield answers WordPress's personal data export and erase requests from **
 Fixes three network checks that had never worked and removes a blocking request from every checkout. Adds billing-vs-delivery, country and phone checks, richer allow and block lists, low-rating alerts, and a pass that rates your existing orders so a new install starts out knowing your customers. If you want the network checks back, set a free MaxMind licence key under WooCommerce > Settings > Integrations.
 
 == Changelog ==
+
+= 3.1.0 =
+* Fixed: a real customer who was refused a few times could never check out again. Every refusal counted against their email, phone and address forever, so after three they were marked as having a poor history, which got them refused again. Refusals now fade, losing half their weight every seven days, and retries within the same hour count once. A customer who was only ever refused is back to normal within a few weeks without anybody doing anything. Existing customers are converted on upgrade.
+* Fixed: Mark as Clean did not let the customer back in. It now clears their refused checkouts, the payment declines counted against their mailbox, any temporary block, and the blocklist entry made if the order was blocked in review. It also trusts them for 90 days. Marking an order as fraud ends that trust.
+* New: trusted-customer pass. For as long as you choose, a checkout from a trusted customer that would have been refused is held for review instead, before any payment is taken. It never approves an order by itself, so it also works for guests: anyone who types a trusted email gets a held order and nothing more. A customer signed in to their own account also gets the returning-customer credit. A banned network or device is still refused.
+* New: Customers tab. Look a customer up by email or phone and see, in plain words, what is stopping them at checkout and roughly when it will clear. From there you can clear their refused checkouts, trust them for 7 to 365 days, or stop trusting them. Every action goes in the log.
+* New: the order panel shows how many refused checkouts the customer has and whether they are trusted, with a button to clear the refusals and a link to their page on the Customers tab.
+* Changed: the AI review is told how many refusals still count and that they were the plugin's own decisions, not a reviewer's verdict. It is also told when a reviewer has marked the customer as trusted. Before, a long run of refusals was presented as evidence and pushed the score lower still.
+* Changed: the personal data export includes the current penalty for refused checkouts and any trusted-customer pass.
+* Changed: a refused customer is now asked to contact the store instead of being told to try another card or check their details and try again. Following that advice got real customers refused over and over. The Blocking tab now warns you if you have not added a line saying how to reach you.
+* Fixed: the phone area-code check flagged every APO/FPO customer, because it compared their phone with the military "state" on the delivery address, and it read foreign numbers written without a country code as American. A Monterrey number became a California one. It now checks only numbers that can only be North American, compares them with both the billing and the delivery state, and ignores military addresses. The virtual-line check uses the same rule.
+* Fixed: trying again straight after a refusal made a customer look more like a bot. Neither checkout issues a new timing token or captcha token after an error, so the retry scored "timing token missing" and "challenge unanswered". The token from a refused attempt can now be used once more, and a shopper who passed the captcha on that attempt is not marked down if the widget has not finished reloading. Neither applies to a banned customer.
+* Fixed: the reason in the activity log was cut off at 255 characters, so a refused checkout often showed only part of what refused it. The full reason is now kept, and the log shows the first three lines with the rest in the event details. Existing logs are converted on upgrade, but reasons already cut off cannot be restored.
+* Fixed: shoppers using iCloud Private Relay or Cloudflare WARP were held or refused for history that belonged to strangers. These relays send thousands of people through the same addresses, so every bot refused on one counted against the next real customer to come through it. Relay addresses are no longer treated as anyone's network, so nothing is recorded against them and their past refusals no longer count. Blocking an order in review also no longer adds a relay address to the blocklist, where it would have locked out everyone using it.
+* Fixed: a declined card on an order a reviewer had already approved counted against the customer, so their next checkout was refused for "recent declines" on the order staff had just let through. These declines are still logged, but they no longer count.
+* Fixed: military addresses (APO/FPO/DPO) are no longer marked "address could not be verified". Smarty has no street records for them in the form service members actually write them, so a deployed customer's order was charged 30 points for an address the Postal Service delivers to. The ZIP and state are still checked against each other, and Pacific military ZIPs (962–966) are now in that table.
+* Fixed: correcting your saved address after a declined payment no longer counts as a suspicious account change. A customer whose card failed the bank's address check and then fixed their address was marked down on the very next attempt. A new email address or password still counts.
+* Fixed: on Authorize.Net, Square and Braintree, address-check codes that mean "not checked" (B, C and P) were read as failures, so foreign cards were charged for a check that never ran. They are now treated as unknown. Status words in Square's style, such as AVS_ACCEPTED, are now recognised instead of being read by their first letter.
+* Fixed: when WooCommerce reused a pending order for another attempt, the earlier attempt's rating was overwritten. Each earlier attempt is now kept on the order, added as an order note, and listed under "earlier attempts" in the MightyShield panel.
+* Changed: rating past orders now goes back three years by default instead of one. A returning customer whose orders are older than that, or older than an earlier run reached, is now recognised at checkout: their completed and refunded orders are found by email and linked before they are scored.
 
 = 3.0.1 =
 * Fixed: the list of AI models was a year out of date, and every model it offered — including all three defaults — had been made legacy, restricted or switched off by its provider. A store that took the Anthropic default would have stopped being reviewed on 15 October; the Gemini default could no longer be selected on a new account at all. All three lists are current, and the recommended choice for each provider is now one a new account can actually reach.

@@ -2,13 +2,13 @@
 /**
  * Plugin Name:       MightyShield
  * Plugin URI:        https://builtmighty.com
- * Description:       Scores every WooCommerce order against 56 fraud checks, optionally reviews it with an AI model, and then acts once — hold, challenge, refuse, or let through.
- * Version:           3.0.1
- * Requires at least: 6.5
+ * Description:       Scores every WooCommerce order against 57 fraud checks, optionally reviews it with an AI model, and then acts once — hold, challenge, refuse, or let through.
+ * Version:           3.1.0
+ * Requires at least: 6.6
  * Requires PHP:      8.1
  * Requires Plugins:  woocommerce
  * WC requires at least: 8.0
- * WC tested up to:   11.1
+ * WC tested up to:   11.3
  * Author:            Built Mighty
  * Author URI:        https://builtmighty.com
  * License:           GPL-2.0-or-later
@@ -48,7 +48,7 @@ if( ! defined( 'WPINC' ) ) { die; }
  *
  * @since   1.0.0
  */
-define( 'MSHIELD_VERSION', '3.0.1' );
+define( 'MSHIELD_VERSION', '3.1.0' );
 define( 'MSHIELD_NAME', 'mighty-shield' );
 define( 'MSHIELD_PATH', trailingslashit( plugin_dir_path( __FILE__ ) ) );
 define( 'MSHIELD_URI', trailingslashit( plugin_dir_url( __FILE__ ) ) );
@@ -341,7 +341,14 @@ function maybe_upgrade() {
 
     }
 
-    // 3.0.1: move a store off a model its provider has withdrawn.
+    // Move a store off a model its provider has withdrawn.
+    //
+    // THIS GATE MOVES WITH EVERY RELEASE THAT TOUCHES ai_client::RETIRED.
+    // It shipped reading '3.0.1', which every 3.0.1 store had already passed
+    // -- so the next entry added to RETIRED would have reached nobody at all,
+    // silently, and the symptom would have been the one this block exists to
+    // prevent. If you add to RETIRED, bump this to the release you are
+    // shipping.
     //
     // Only the withdrawn ones. A merchant's choice of a model that still works
     // is theirs -- the store that prompted this had hand-set a Gemini model
@@ -349,7 +356,7 @@ function maybe_upgrade() {
     // that is shut down, or past the date its provider announced for it, is
     // not a choice any more; leaving it means every review 404s and the only
     // symptom is orders quietly going through unreviewed.
-    if( version_compare( $installed, '3.0.1', '<' ) && class_exists( '\MightyShield\Includes\ai_client' ) ) {
+    if( version_compare( $installed, '3.1.0', '<' ) && class_exists( '\MightyShield\Includes\ai_client' ) ) {
 
         foreach( [ 'anthropic', 'openai', 'gemini' ] as $mshield_provider ) {
 
@@ -484,6 +491,99 @@ function maybe_upgrade() {
 
     }
 
+    // 3.1.0.
+    //
+    // Three defaults change in this release, and each one only ever refuses
+    // FEWER orders or does less work. Following the 2.1.1 precedent above,
+    // a stored value is moved only when it is still the shipped default --
+    // a merchant who typed a number keeps it, because that was their decision
+    // and not ours.
+    if( version_compare( $installed, '3.1.0', '<' ) ) {
+
+        // rate_limited stops deciding on its own. 80 put a busy office or a
+        // carrier NAT inside the rejected band unaided; the catalog now says
+        // 55 and the detector ramps confidence with how far past the cap the
+        // address actually is.
+        //
+        // delete_option(), not update_option( ..., 55 ): the store should go
+        // back to tracking the catalog, and scoring_profiles::current()
+        // compares against an ABSENT row to decide a profile is still
+        // Balanced. Writing 55 here would flip every one of these stores to
+        // "Custom" for a number they never chose.
+        if( (float) get_option( 'mshield_sig_rate_limited_weight', 80.0 ) === 80.0 ) {
+            delete_option( 'mshield_sig_rate_limited_weight' );
+        }
+
+        // The tarpit drops to the length of a real gateway decline. See
+        // response::tarpit() for why longer was both worse camouflage and a
+        // way to take the site down.
+        if( (int) get_option( 'mshield_tarpit_min_ms', 3000 ) === 3000 ) {
+            update_option( 'mshield_tarpit_min_ms', 400, false );
+        }
+        if( (int) get_option( 'mshield_tarpit_max_ms', 8000 ) === 8000 ) {
+            update_option( 'mshield_tarpit_max_ms', 1500, false );
+        }
+
+        // Take ~210 of this plugin's options back out of alloptions.
+        //
+        // Saving the Scoring tab once writes 171 rows -- 57 checks times
+        // enabled/weight/floor -- and options.php creates each one through
+        // add_option(), which autoloads by default. They were then read into
+        // memory on every front-end request of the whole site, product pages
+        // included, to answer questions only the checkout asks.
+        //
+        // wp_set_option_autoload_values() rather than a direct UPDATE: it
+        // invalidates the alloptions cache, and without that the fix appears
+        // not to have worked on any site with a persistent object cache.
+        if( function_exists( 'wp_set_option_autoload_values' ) ) {
+
+            global $wpdb;
+
+            $mshield_on = function_exists( 'wp_autoload_values_to_autoload' )
+                ? wp_autoload_values_to_autoload()
+                : [ 'yes', 'on', 'auto', 'auto-on' ];
+
+            $mshield_in = implode( ',', array_fill( 0, count( $mshield_on ), '%s' ) );
+
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- plugin-owned prefix, placeholders generated
+            $mshield_names = $wpdb->get_col(
+                $wpdb->prepare(
+                    "SELECT option_name FROM {$wpdb->options}
+                      WHERE option_name LIKE %s AND autoload IN ({$mshield_in})",
+                    array_merge( [ $wpdb->esc_like( 'mshield_' ) . '%' ], $mshield_on )
+                )
+            );
+
+            $mshield_off = array_diff(
+                is_array( $mshield_names ) ? $mshield_names : [],
+                \MightyShield\Includes\settings::AUTOLOAD
+            );
+
+            if( ! empty( $mshield_off ) ) {
+                wp_set_option_autoload_values( array_fill_keys( $mshield_off, false ) );
+            }
+
+        }
+
+        // Temporary blocks written by a bug rather than by evidence.
+        //
+        // Until this release the block checkout ran the velocity counters on
+        // every PUT, so a shopper editing their address after a declined card
+        // could walk their own office or carrier NAT into an hour-long block,
+        // one keystroke at a time. Those blocks are real rows with real time
+        // left on them and the plugin no longer stands behind any of them.
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- plugin-owned transients
+        $wpdb->query(
+            "DELETE FROM {$wpdb->options}
+              WHERE option_name LIKE '_transient_mshield_tempblock_%'
+                 OR option_name LIKE '_transient_timeout_mshield_tempblock_%'"
+        );
+
+        wp_cache_delete( 'alloptions', 'options' );
+
+    }
+
     update_option( 'mshield_version', MSHIELD_VERSION, false );
 
 }
@@ -568,6 +668,7 @@ function load() {
     require_once MSHIELD_PATH . 'includes/class-response.php';
     require_once MSHIELD_PATH . 'includes/class-ai-detection.php';
     require_once MSHIELD_PATH . 'includes/class-entities.php';
+    require_once MSHIELD_PATH . 'includes/class-customer-standing.php';
     // outcomes lives under protection/ but is needed on every request:
     // on_paid(), credit_settled_orders() and hold_after_payment's neighbours
     // are hooked below unconditionally, and with protection set to Disabled
@@ -590,6 +691,7 @@ function load() {
     require_once MSHIELD_PATH . 'admin/class-order-column.php';
     require_once MSHIELD_PATH . 'admin/class-dashboard-widget.php';
     require_once MSHIELD_PATH . 'admin/class-fraud-review.php';
+    require_once MSHIELD_PATH . 'admin/class-customer-lookup.php';
     require_once MSHIELD_PATH . 'admin/class-setup-wizard.php';
 
     // A site this plugin was never activated on. Network activation runs the
@@ -615,6 +717,25 @@ function load() {
 
     // Converge the schema before anything reads or writes a table.
     \MightyShield\Includes\db::maybe_upgrade_schema();
+
+
+    // Anything this plugin creates from here on stays out of alloptions
+    // unless settings::AUTOLOAD names it.
+    //
+    // register_setting() has no autoload argument and never has; the rows are
+    // created by options.php calling update_option() for every option in a
+    // submitted group, which for a row that does not exist yet becomes an
+    // add_option() that autoloads. One save of the Scoring tab made 171 of
+    // them. This filter is the only place that behaviour can be changed
+    // centrally, and it covers the settings forms, the setup wizard, WP-CLI
+    // and settings::update() alike. WordPress 6.6+.
+    add_filter( 'wp_default_autoload_value', function( $autoload, $option ) {
+
+        if( strpos( (string) $option, 'mshield_' ) !== 0 ) return $autoload;
+
+        return \MightyShield\Includes\settings::autoloads( $option ) ? $autoload : false;
+
+    }, 10, 2 );
 
     // Run version migrations if the plugin was just updated.
     maybe_upgrade();
@@ -716,6 +837,7 @@ function load() {
         new \MightyShield\Admin\order_column();
         new \MightyShield\Admin\dashboard_widget();
         new \MightyShield\Admin\fraud_review();
+        new \MightyShield\Admin\customer_lookup();
 
         // Above the mshield_enabled guard further down, and it has to stay
         // there: choosing "Disabled" on the wizard's last step would otherwise
@@ -766,6 +888,7 @@ function load() {
     require_once MSHIELD_PATH . 'protection/class-zip-state-validator.php';
     require_once MSHIELD_PATH . 'protection/class-smarty-address-verifier.php';
     require_once MSHIELD_PATH . 'protection/class-honeypot.php';
+    require_once MSHIELD_PATH . 'protection/class-tokens.php';
     require_once MSHIELD_PATH . 'protection/class-checkout-timing.php';
     require_once MSHIELD_PATH . 'protection/class-device-fingerprint.php';
     require_once MSHIELD_PATH . 'protection/class-cookie-check.php';

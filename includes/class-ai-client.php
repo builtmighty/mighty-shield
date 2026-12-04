@@ -82,7 +82,10 @@ class ai_client {
      * is no longer here is still shown and kept, so an upgrade never silently
      * moves a store onto a different model.
      *
-     * Reviewed 2026-09-29 against all three providers' own documentation,
+     * Reviewed 2026-11-28 for Anthropic only. OpenAI and Gemini were NOT
+     * re-checked in that pass and are the stale half of this list.
+     *
+     * Previously reviewed 2026-09-29 against all three providers' own documentation,
      * after a store was found running a Gemini model the plugin had never
      * heard of -- because by then every model this list offered was legacy,
      * restricted or shut down, including all three defaults. The merchant had
@@ -97,13 +100,22 @@ class ai_client {
      */
     const MODELS = [
         'anthropic' => [
-            'claude-sonnet-5-5'          => 'Claude Sonnet 5.5 (recommended)',
-            'claude-haiku-4-5-20251001'  => 'Claude Haiku 4.5',
+            // Haiku is the recommendation because of the policy stated above,
+            // not in spite of it: this workload is a number and a sentence,
+            // and Haiku 5.5 does it for a fraction of Sonnet's price. The list
+            // recommended Sonnet while offering the PREVIOUS generation's
+            // Haiku as the cheap option, which was the policy inverted.
+            'claude-haiku-5-5'           => 'Claude Haiku 5.5 (recommended)',
+            'claude-sonnet-5-5'          => 'Claude Sonnet 5.5',
             'claude-opus-5-5'            => 'Claude Opus 5.5',
+            'claude-fable-5-2'           => 'Claude Fable 5.2',
             'claude-fable-5-1'           => 'Claude Fable 5.1',
-            // Retires 15 October 2026. Listed so a store already on it can
-            // still see what it is running; the upgrade moves it.
-            'claude-haiku-4-5'           => 'Claude Haiku 4.5 (retiring)',
+            // Previous generation, still served. The "(retiring)" label and
+            // the RETIRED entry that moved stores off this id both cited
+            // 15 October 2026, a date that has now passed without the id
+            // going away -- so the label was telling merchants something
+            // untrue. Listed plainly instead.
+            'claude-haiku-4-5'           => 'Claude Haiku 4.5 (previous generation)',
             'claude-sonnet-5'            => 'Claude Sonnet 5 (legacy)',
             'claude-opus-5'              => 'Claude Opus 5 (legacy)',
         ],
@@ -152,9 +164,11 @@ class ai_client {
     const RETIRED = [
         // Shut down.
         'gemini-2.0-flash' => 'gemini-3.5-flash-lite',
-        // Retires 15 October 2026.
-        'claude-haiku-4-5' => 'claude-haiku-4-5-20251001',
         // Shuts down 23 October 2026. OpenAI names 5.6 Luna as the successor.
+        // NOTE: that date has passed. Confirm the shutdown actually happened
+        // and that 5.6 Luna is still the named successor before the next
+        // release; an entry here MOVES a merchant's model, so a wrong one is
+        // worse than a missing one.
         'gpt-4.1-nano'     => 'gpt-5.6-luna',
     ];
 
@@ -1226,7 +1240,7 @@ class ai_client {
 
         // Checked before the throttle is touched, so a store with alerts
         // switched off does not burn a day's worth of it on nothing.
-        if( ! settings::alerts_enabled() ) return;
+        if( ! settings::alerts_enabled( 'ai_degraded' ) ) return;
 
         // Claimed BEFORE the send, released to a full day after it.
         //
@@ -1284,14 +1298,14 @@ class ai_client {
             $error
         );
 
-        // settings::notification_recipients(), not admin_page — the method was
+        // settings::notification_recipients( 'ai_degraded' ), not admin_page — the method was
         // moved there in 1.8.0 precisely because the checkout path needs it,
         // but this call site was left behind. Since admin_page is always loaded
         // the class_exists() guard was always true, so every provider failure
         // called a method that does not exist and fatalled the checkout —
         // turning the deliberate fail-open into a hard failure at exactly the
         // moment it was supposed to get out of the shopper's way.
-        wp_mail( settings::notification_recipients(), __( '[MightyShield] AI order review is unavailable', 'mighty-shield' ), $message );
+        wp_mail( settings::notification_recipients( 'ai_degraded' ), __( '[MightyShield] AI order review is unavailable', 'mighty-shield' ), $message );
 
     }
 

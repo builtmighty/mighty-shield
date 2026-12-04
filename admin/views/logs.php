@@ -95,17 +95,23 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
 
         <div class="mshield-search">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--fg-3)" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
-            <input type="text" name="s" value="<?php echo esc_attr( $search ); ?>" class="mshield-input" placeholder="<?php esc_attr_e( 'Search IP, email, or reason', 'mighty-shield' ); ?>" />
+            <?php /* A placeholder is not a label: it disappears the moment
+                     anybody types, and it is not announced as a name. These
+                     three controls had no label at all. */ ?>
+            <label class="screen-reader-text" for="mshield-log-search"><?php esc_html_e( 'Search the log', 'mighty-shield' ); ?></label>
+            <input type="text" name="s" id="mshield-log-search" value="<?php echo esc_attr( $search ); ?>" class="mshield-input" placeholder="<?php esc_attr_e( 'Search IP, email, or reason', 'mighty-shield' ); ?>" />
         </div>
 
-        <select name="range" class="mshield-select">
+        <label class="screen-reader-text" for="mshield-log-range"><?php esc_html_e( 'Time range', 'mighty-shield' ); ?></label>
+        <select name="range" id="mshield-log-range" class="mshield-select">
             <option value="0" <?php selected( $range, 0 ); ?>><?php esc_html_e( 'All time', 'mighty-shield' ); ?></option>
             <option value="1" <?php selected( $range, 1 ); ?>><?php esc_html_e( 'Last 24 hours', 'mighty-shield' ); ?></option>
             <option value="7" <?php selected( $range, 7 ); ?>><?php esc_html_e( 'Last 7 days', 'mighty-shield' ); ?></option>
             <option value="30" <?php selected( $range, 30 ); ?>><?php esc_html_e( 'Last 30 days', 'mighty-shield' ); ?></option>
         </select>
 
-        <select name="filter_action" class="mshield-select">
+        <label class="screen-reader-text" for="mshield-log-action"><?php esc_html_e( 'Filter by action', 'mighty-shield' ); ?></label>
+        <select name="filter_action" id="mshield-log-action" class="mshield-select">
             <option value=""><?php esc_html_e( 'All actions', 'mighty-shield' ); ?></option>
             <option value="blocked" <?php selected( $filter_action, 'blocked' ); ?>><?php esc_html_e( 'Blocked', 'mighty-shield' ); ?></option>
             <option value="rate_limited" <?php selected( $filter_action, 'rate_limited' ); ?>><?php esc_html_e( 'Rate-limited', 'mighty-shield' ); ?></option>
@@ -209,12 +215,16 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
             ?>
             <div class="mshield-logrow is-clickable" data-event="<?php echo esc_attr( wp_json_encode( $event ) ); ?>">
                 <input type="checkbox" class="mshield-logcheck" name="log_ids[]" value="<?php echo esc_attr( (int) $log->id ); ?>" />
-                <span class="mshield-mono" style="font-size:12.5px;color:var(--fg-2)"><?php echo esc_html( wp_date( 'H:i:s', strtotime( $log->created_at . ' UTC' ) ) ); ?></span>
-                <span class="mshield-mono" style="font-size:12.5px"><?php echo esc_html( $log->ip ); ?></span>
-                <span class="mshield-mono" style="font-size:12px;color:var(--fg-2)"><?php echo esc_html( $log->endpoint ); ?></span>
-                <span><?php echo esc_html( $log->reason ); ?></span>
-                <span class="mshield-pill <?php echo esc_attr( $pc ); ?>" style="justify-self:start"><span class="dot"></span><?php echo esc_html( $al ); ?></span>
-                <span class="details-link"><?php esc_html_e( 'Details', 'mighty-shield' ); ?></span>
+                <span class="mshield-mono ms-when"><?php echo esc_html( wp_date( 'H:i:s', strtotime( $log->created_at . ' UTC' ) ) ); ?></span>
+                <span class="mshield-mono ms-ip"><?php echo esc_html( $log->ip ); ?></span>
+                <span class="mshield-mono ms-endpoint"><?php echo esc_html( $log->endpoint ); ?></span>
+                <span class="ms-reason" title="<?php echo esc_attr( $log->reason ); ?>"><?php echo esc_html( $log->reason ); ?></span>
+                <span class="mshield-pill <?php echo esc_attr( $pc ); ?>"><span class="dot"></span><?php echo esc_html( $al ); ?></span>
+                <?php /* A button, not a span: this is the only keyboard route into the detail drawer. */ ?>
+                <button type="button" class="details-link" data-ms-details aria-label="<?php
+                    /* translators: %s: the event's IP address. */
+                    echo esc_attr( sprintf( __( 'Event detail for %s', 'mighty-shield' ), $log->ip ) );
+                ?>"><?php esc_html_e( 'Details', 'mighty-shield' ); ?></button>
             </div>
             <?php endforeach; ?>
 
@@ -270,9 +280,6 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
             <p class="description">
                 <?php esc_html_e( 'MightyShield only knows the customers it has seen since you installed it, so on a new install nobody has a history and nobody earns trust. Rating your past orders fills that in, and the next real order is judged against what your store already knows instead of against nothing.', 'mighty-shield' ); ?>
             </p>
-            <p class="description">
-                <?php esc_html_e( 'Nothing is done to any order — no holds, no cancellations, no emails. Ratings from past orders are partial, because the bot, timing and device checks measure the checkout as it happens and that moment has gone.', 'mighty-shield' ); ?>
-            </p>
 
             <?php if( 'complete' === $mshield_bf['status'] || 'cancelled' === $mshield_bf['status'] ) : ?>
                 <p class="description">
@@ -295,8 +302,8 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
                     <?php esc_html_e( 'How far back', 'mighty-shield' ); ?>
                     <select name="mshield_backfill_days">
                         <option value="90"><?php esc_html_e( '90 days', 'mighty-shield' ); ?></option>
-                        <option value="365" selected><?php esc_html_e( '1 year', 'mighty-shield' ); ?></option>
-                        <option value="1095"><?php esc_html_e( '3 years', 'mighty-shield' ); ?></option>
+                        <option value="365"><?php esc_html_e( '1 year', 'mighty-shield' ); ?></option>
+                        <option value="1095" selected><?php esc_html_e( '3 years', 'mighty-shield' ); ?></option>
                         <option value="0"><?php esc_html_e( 'Everything', 'mighty-shield' ); ?></option>
                     </select>
                 </label>
@@ -418,7 +425,7 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
                         <label>
                             <input type="hidden" name="mshield_ai_notify_admin" value="no" />
                             <input type="checkbox" name="mshield_ai_notify_admin" value="yes" <?php checked( settings::get( 'mshield_ai_notify_admin' ), 'yes' ); ?> />
-                            <?php esc_html_e( 'Email me when MightyShield needs attention.', 'mighty-shield' ); ?>
+                            <?php esc_html_e( 'Email when MightyShield needs attention. Off here means nothing below is sent.', 'mighty-shield' ); ?>
                         </label>
                     </td>
                 </tr>
@@ -426,7 +433,85 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
                     <th scope="row"><?php esc_html_e( 'Send to', 'mighty-shield' ); ?></th>
                     <td>
                         <input type="text" name="mshield_ai_notify_emails" value="<?php echo esc_attr( settings::get( 'mshield_ai_notify_emails' ) ); ?>" class="regular-text" />
-                        <p class="description"><?php esc_html_e( 'Comma-separated. Leave blank to use the site admin address.', 'mighty-shield' ); ?></p>
+                        <p class="description"><?php esc_html_e( 'Comma-separated. Leave blank to use the site admin address. Any notification below can override this with its own list.', 'mighty-shield' ); ?></p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><?php esc_html_e( 'What to send', 'mighty-shield' ); ?></th>
+                    <td>
+                        <?php /* One switch and one address list used to cover all of
+                                 these. Turning off "an order was held" also turned off
+                                 "the bot challenge has been failing open", which are not
+                                 the same kind of message: one is routine work and the
+                                 other is the plugin saying it has stopped protecting the
+                                 store. Each row can also go to its own address, because
+                                 whoever works the review queue is rarely whoever
+                                 maintains the site. */ ?>
+                        <p class="description" style="margin-top:0">
+                            <?php esc_html_e( 'Each of these can be switched off on its own, and sent somewhere of its own. Leave an address blank to use the default above.', 'mighty-shield' ); ?>
+                        </p>
+
+                        <table class="mshield-table mshield-notify-table">
+                            <thead>
+                                <tr>
+                                    <th><?php esc_html_e( 'Notification', 'mighty-shield' ); ?></th>
+                                    <th style="width:92px;"><?php esc_html_e( 'Send', 'mighty-shield' ); ?></th>
+                                    <th style="width:260px;"><?php esc_html_e( 'Send to instead', 'mighty-shield' ); ?></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                            <?php foreach( \MightyShield\Includes\settings::NOTIFICATIONS as $mshield_nk => $mshield_nv ) :
+                                $mshield_on   = get_option( 'mshield_notify_' . $mshield_nk, 'yes' ) !== 'no';
+                                $mshield_to   = (string) get_option( 'mshield_notify_' . $mshield_nk . '_emails', '' );
+                                $mshield_f_on = 'mshield-notify-' . $mshield_nk;
+                                $mshield_f_to = 'mshield-notify-' . $mshield_nk . '-emails';
+                                ?>
+                                <tr>
+                                    <td>
+                                        <label for="<?php echo esc_attr( $mshield_f_on ); ?>" class="mshield-sig-name">
+                                            <?php echo esc_html( $mshield_nv['label'] ); ?>
+                                        </label>
+                                        <?php if( ! empty( $mshield_nv['routine'] ) ) : ?>
+                                            <span class="mshield-pill is-muted"><span class="dot"></span><?php esc_html_e( 'Routine', 'mighty-shield' ); ?></span>
+                                        <?php else : ?>
+                                            <span class="mshield-pill is-warn"><span class="dot"></span><?php esc_html_e( 'Fault', 'mighty-shield' ); ?></span>
+                                        <?php endif; ?>
+                                        <span class="mshield-hint"><?php echo esc_html( $mshield_nv['desc'] ); ?></span>
+                                    </td>
+
+                                    <td>
+                                        <input type="hidden" name="mshield_notify_<?php echo esc_attr( $mshield_nk ); ?>" value="no" />
+                                        <input type="checkbox"
+                                               id="<?php echo esc_attr( $mshield_f_on ); ?>"
+                                               name="mshield_notify_<?php echo esc_attr( $mshield_nk ); ?>"
+                                               value="yes" <?php checked( $mshield_on ); ?> />
+                                    </td>
+
+                                    <td>
+                                        <label class="screen-reader-text" for="<?php echo esc_attr( $mshield_f_to ); ?>">
+                                            <?php
+                                            printf(
+                                                /* translators: %s: the name of a notification. */
+                                                esc_html__( 'Send %s to these addresses instead', 'mighty-shield' ),
+                                                esc_html( $mshield_nv['label'] )
+                                            );
+                                            ?>
+                                        </label>
+                                        <input type="text"
+                                               id="<?php echo esc_attr( $mshield_f_to ); ?>"
+                                               name="mshield_notify_<?php echo esc_attr( $mshield_nk ); ?>_emails"
+                                               value="<?php echo esc_attr( $mshield_to ); ?>"
+                                               class="mshield-input"
+                                               placeholder="<?php esc_attr_e( 'default', 'mighty-shield' ); ?>" />
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+
+                        <p class="mshield-hint">
+                            <?php esc_html_e( 'Switching alerts off above stops all of these, whatever each row says. The faults are worth leaving on: when one of those layers stops answering it fails open, so the store keeps selling and nothing at checkout shows that a check is no longer running.', 'mighty-shield' ); ?>
+                        </p>
                     </td>
                 </tr>
                 <tr>
@@ -444,11 +529,7 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
                         <?php esc_html_e( 'days', 'mighty-shield' ); ?>
                         <p class="description">
                             <?php esc_html_e( 'How long MightyShield remembers the customers, addresses, cards and networks behind past orders. This is the memory the scoring reads, so it is kept far longer than the log.', 'mighty-shield' ); ?>
-                        </p>
-                        <p class="description">
-                            <?php esc_html_e( 'A chargeback, a refund, a fraud verdict or a refused checkout is never forgotten while the record is still in use — only quiet, clean records that nothing links to any more are cleared out. Set to 0 to keep everything.', 'mighty-shield' ); ?>
-                        </p>
-                    </td>
+                        </p>                    </td>
                 </tr>
             </table>
             <?php \MightyShield\Admin\admin_page::save_bar(); ?>

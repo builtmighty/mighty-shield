@@ -34,22 +34,27 @@ setup_wizard::form_open( 'scoring' );
 <h1 class="mshield-setup-title"><?php esc_html_e( 'How strict should the scoring be?', 'mighty-shield' ); ?></h1>
 
 <p class="mshield-setup-lede">
-    <?php esc_html_e( 'Each check that trips takes a set number of points off an order. This picks all of those numbers at once. Pick whichever sounds like your store, and change any individual one later.', 'mighty-shield' ); ?>
+    <?php esc_html_e( 'Each signal that someone trips takes a set number of points off an order. Below, you can easily choose an initial scoring profile. Pick whichever sounds like your store, and keep in mind that you can change any individual scoring later.', 'mighty-shield' ); ?>
 </p>
 
-<?php
-// Real radio inputs, not the sliding switch used on the Scoring tab: that
-// control is built from links, which cannot carry a value through a form post.
-admin_page::radios( 'mshield_profile', $mshield_choices, $mshield_current );
-?>
+<?php /* Scoped so only this step's buttons stretch; the same control is used
+         at its natural width on the settings tabs. The cards below share the
+         grid's column count, so each sits under its own button. */ ?>
+<div class="mshield-setup-choices">
+    <?php
+    // Real radio inputs, not the sliding switch used on the Scoring tab: that
+    // control is built from links, which cannot carry a value through a form post.
+    admin_page::radios( 'mshield_profile', $mshield_choices, $mshield_current, [], __( 'Scoring profile', 'mighty-shield' ) );
+    ?>
 
-<div class="mshield-setup-blurbs">
-    <?php foreach( $mshield_choices as $mshield_key => $mshield_label ) : ?>
-        <p class="mshield-hint">
-            <strong><?php echo esc_html( $mshield_label ); ?></strong>
-            &mdash; <?php echo esc_html( $mshield_copy[ $mshield_key ]['blurb'] ); ?>
-        </p>
-    <?php endforeach; ?>
+    <div class="mshield-setup-blurbs">
+        <?php foreach( $mshield_choices as $mshield_key => $mshield_label ) : ?>
+            <div class="ms-choice-card">
+                <strong><?php echo esc_html( $mshield_label ); ?></strong>
+                <p><?php echo esc_html( $mshield_copy[ $mshield_key ]['blurb'] ); ?></p>
+            </div>
+        <?php endforeach; ?>
+    </div>
 </div>
 
 <?php if( $mshield_tuned > 0 ) : ?>
@@ -74,10 +79,6 @@ admin_page::radios( 'mshield_profile', $mshield_choices, $mshield_current );
         </div>
     </div>
 <?php endif; ?>
-
-<p class="mshield-hint">
-    <?php esc_html_e( 'None of these refuse an order on their own. They decide how far an order falls, and what happens at each depth is the next thing you will see.', 'mighty-shield' ); ?>
-</p>
 
 <?php
 setup_wizard::render_controls( 'scoring' );

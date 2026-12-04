@@ -75,9 +75,9 @@ class smarty_address_verifier {
         // The addresses the merchant asked alerts to go to, and only if they
         // asked for alerts at all. This went to the site administrator address
         // unconditionally, which is not what the setup wizard promised.
-        if( ! settings::alerts_enabled() ) return;
+        if( ! settings::alerts_enabled( 'address_degraded' ) ) return;
 
-        $admin_email = settings::notification_recipients();
+        $admin_email = settings::notification_recipients( 'address_degraded' );
         $subject     = __( '[MightyShield] Address verification is degraded', 'mighty-shield' );
         $message     = sprintf(
             /* translators: %s: the error Smarty returned. */
@@ -187,6 +187,15 @@ class smarty_address_verifier {
 
         if( empty( $street ) ) return null;
 
+        // 3.1.0: military mail. An APO/FPO/DPO address is a USPS address, but
+        // the way service members actually write one -- a camp or task-force
+        // name on the street line rather than "Unit 1234 Box 56" -- has no
+        // candidate in Smarty's street data, so a deployed customer's order
+        // was charged 30 for an address the Postal Service delivers to every
+        // day. The ZIP and state are still checked against each other by the
+        // ZIP/state layer; this one has nothing reliable to add.
+        if( self::is_military( $state, $city ) ) return null;
+
         $result = self::verify_address( $street, $city, $state, $zipcode );
 
         // Fail open: false means the API could not answer.
@@ -198,6 +207,24 @@ class smarty_address_verifier {
         risk_context::add( 'address_unverified', $reason );
 
         return $reason;
+
+    }
+
+    /**
+     * Whether an address is US military mail: an AA/AE/AP state, or an
+     * APO/FPO/DPO city (some shoppers pick a real state and type the city).
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $state
+     * @param   string  $city
+     * @return  bool
+     */
+    public static function is_military( $state, $city ) {
+
+        if( order_signals::is_military_state( $state ) ) return true;
+
+        return in_array( strtoupper( trim( (string) $city ) ), [ 'APO', 'FPO', 'DPO' ], true );
 
     }
 

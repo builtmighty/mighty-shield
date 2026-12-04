@@ -71,6 +71,9 @@ class Plugin {
         $this->load_class( \MightyShield\Protection\zip_state_validator::class );
         $this->load_class( \MightyShield\Protection\smarty_address_verifier::class );
         $this->load_class( \MightyShield\Protection\honeypot::class );
+        // Before the two layers whose tokens it mints, so the route is
+        // registered whatever order rest_api_init fires in.
+        $this->load_class( \MightyShield\Protection\tokens::class );
         $this->load_class( \MightyShield\Protection\checkout_timing::class );
         $this->load_class( \MightyShield\Protection\device_fingerprint::class );
         $this->load_class( \MightyShield\Protection\cookie_check::class );

@@ -69,6 +69,13 @@ class velocity_detector {
      */
     public function assess_draft( $order, $request ) {
 
+        // A PUT is a shopper editing a draft order after a declined payment,
+        // not a decision point. check_thresholds() can call temp_block_ip(),
+        // which blocks the whole address for an hour -- so a customer
+        // correcting a postcode could walk their own office or carrier NAT
+        // into a block, one keystroke at a time. See store_api::is_placing().
+        if( ! store_api::is_placing( $request ) ) return;
+
         $email = is_object( $order ) && method_exists( $order, 'get_billing_email' )
             ? (string) $order->get_billing_email()
             : '';

@@ -28,7 +28,20 @@ class db {
      *
      * @since   1.9.0
      */
-    const SCHEMA_VERSION = 11;
+    const SCHEMA_VERSION = 13;
+
+    /**
+     * Longest reason a log row keeps, in characters.
+     *
+     * The column was VARCHAR(255), and a refused checkout's reason lists
+     * every signal that fired, so it was routinely cut off mid-list and a
+     * reviewer could not see what had actually refused the customer. 4,000
+     * holds any real list with room to spare and still stops a runaway
+     * string from bloating a table that grows with every request.
+     *
+     * @since   3.1.0
+     */
+    const LOG_REASON_MAX = 4000;
 
     /**
      * How long cached IP intelligence stays useful, in days.
@@ -227,7 +240,110 @@ class db {
             add_option( 'mshield_paid_count_epoch', time(), '', 'no' );
         }
 
+        // Schema 12 took refusals out of reputation. A refusal used to be a
+        // permanent -10 written straight into the same number a chargeback
+        // writes to, so a real customer refused a handful of times in one
+        // evening carried "poor history" for as long as they kept trying --
+        // every retry moved last_seen, so the row was never even pruned. A
+        // refusal is now a debt of its own that halves every week, and the
+        // reputation column goes back to meaning outcomes: what people and
+        // processors said about orders. See entities::record_refusal().
+        //
+        // Separating the two after the fact is arithmetic on what is stored.
+        // Every refusal so far cost exactly 10 (Stripe's plain declines cost
+        // less, which is what the LEAST() is for), so adding refused_count *
+        // 10 back recovers the outcome half -- except where the floor
+        // clamped it, which is why that sum is also capped by what the
+        // counters could possibly have earned: +3 per approval at most, and
+        // the fixed weight of everything else. The debt is whatever was
+        // taken off, and it starts decaying from the last time the row was
+        // seen.
+        if( $installed > 0 && $installed < 12 ) {
+            self::separate_refusals();
+        }
+
+        // Schema 13 widened mshield_log.reason from VARCHAR(255) to TEXT, so a
+        // refusal's full list of reasons survives. dbDelta should widen it on
+        // its own, but it is done here as well, for the same reason as schema
+        // 9: dbDelta compares definitions loosely and is not relied on to
+        // change a type. Widening never loses data, so it is safe to repeat.
+        if( $installed > 0 && $installed < 13 ) {
+
+            $log_table = $wpdb->prefix . 'mshield_log';
+
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- plugin-owned table
+            $type = $wpdb->get_var( $wpdb->prepare(
+                "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = 'reason'",
+                $log_table
+            ) );
+
+            if( $type && strtolower( (string) $type ) === 'varchar' ) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- plugin-owned table
+                $wpdb->query( "ALTER TABLE {$log_table} MODIFY reason TEXT" );
+            }
+
+        }
+
         update_option( 'mshield_db_version', self::SCHEMA_VERSION, true );
+
+    }
+
+    /**
+     * Move the refusal penalty out of reputation and into its own debt.
+     *
+     * One statement, guarded so it cannot run twice on a row: a row whose
+     * debt is already non-zero has been through it. The SET list reads the
+     * OLD reputation in both assignments -- refusal_debt is written first,
+     * and reputation is only overwritten after it -- which is also what
+     * MariaDB's SIMULTANEOUS_ASSIGNMENT mode would give, so the result is the
+     * same under either evaluation order.
+     *
+     * @since   3.1.0
+     */
+    private static function separate_refusals() {
+
+        global $wpdb;
+
+        $table = $wpdb->prefix . 'mshield_entities';
+
+        $restored = 'GREATEST( -200, LEAST( 50, reputation + refused_count * 10,'
+            . ' approved_count * 3 - refund_count * 2 - denied_count * 25 - chargeback_count * 100 ) )';
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- plugin-owned table; the only interpolations are the table name and a literal expression
+        $wpdb->query(
+            "UPDATE {$table}
+                SET refusal_debt = GREATEST( 0, {$restored} - reputation ),
+                    refused_at   = last_seen,
+                    reputation   = {$restored}
+              WHERE refused_count > 0 AND refusal_debt = 0"
+        );
+
+    }
+
+    /**
+     * Forget a rate-limit counter.
+     *
+     * Used when a reviewer clears a customer: the declines on an order they
+     * have just vouched for should not be read back at the customer's next
+     * checkout as card testing.
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $identifier
+     * @param   string  $action_type
+     * @return  bool    Whether a counter was removed.
+     */
+    public static function clear_rate_limit( $identifier, $action_type ) {
+
+        global $wpdb;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- plugin-owned table
+        return (bool) $wpdb->delete(
+            $wpdb->prefix . 'mshield_rate_limits',
+            [ 'identifier' => (string) $identifier, 'action_type' => (string) $action_type ],
+            [ '%s', '%s' ]
+        );
 
     }
 
@@ -330,7 +446,7 @@ class db {
             ip VARCHAR(45) NOT NULL DEFAULT '',
             endpoint VARCHAR(255) NOT NULL DEFAULT '',
             action VARCHAR(50) NOT NULL DEFAULT '',
-            reason VARCHAR(255) NOT NULL DEFAULT '',
+            reason TEXT,
             request_data TEXT,
             order_id bigint(20) unsigned NOT NULL DEFAULT 0,
             trust FLOAT NULL DEFAULT NULL,
@@ -436,9 +552,14 @@ class db {
             chargeback_count int(10) unsigned NOT NULL DEFAULT 0,
             refused_count int(10) unsigned NOT NULL DEFAULT 0,
             reputation FLOAT NOT NULL DEFAULT 0,
+            refusal_debt FLOAT NOT NULL DEFAULT 0,
+            refused_at DATETIME NULL DEFAULT NULL,
+            trusted_until DATETIME NULL DEFAULT NULL,
+            trusted_by bigint(20) unsigned NOT NULL DEFAULT 0,
             UNIQUE INDEX idx_type_hash (entity_type, entity_hash),
             INDEX idx_hash (entity_hash),
-            INDEX idx_reputation (reputation)
+            INDEX idx_reputation (reputation),
+            INDEX idx_trusted (trusted_until)
         ) {$charset_collate};";
 
         // Identity-to-order links. This is what makes "a different email, but
@@ -776,7 +897,9 @@ class db {
             'ip'           => sanitize_text_field( $ip ),
             'endpoint'     => sanitize_text_field( substr( $endpoint, 0, 255 ) ),
             'action'       => sanitize_text_field( $action ),
-            'reason'       => sanitize_text_field( substr( $reason, 0, 255 ) ),
+            // Cut by character, not byte: substr() could split a multibyte
+            // character and leave the row with invalid UTF-8.
+            'reason'       => sanitize_text_field( self::cut( (string) $reason, self::LOG_REASON_MAX ) ),
             'request_data' => sanitize_textarea_field( $data ),
             // Recorded so a log row can be tied back to the order it
             // belongs to. Without it, investigating an incident meant
@@ -804,6 +927,25 @@ class db {
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- plugin-owned table
         $wpdb->insert( $wpdb->prefix . 'mshield_log', $row, $format );
+
+    }
+
+    /**
+     * Shorten a string to a number of characters without splitting one.
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $text   Text to shorten.
+     * @param   int     $max    Most characters to keep.
+     * @return  string
+     */
+    private static function cut( $text, $max ) {
+
+        if( function_exists( 'mb_substr' ) ) return mb_substr( $text, 0, $max, 'UTF-8' );
+
+        // Without mbstring, cut by bytes and drop any partial character left
+        // at the end, which wp_check_invalid_utf8() strips when it is invalid.
+        return wp_check_invalid_utf8( substr( $text, 0, $max ), true );
 
     }
 
@@ -1508,6 +1650,13 @@ class db {
 
 // phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 
+        // What the figure was drawn from, kept whether or not one was
+        // produced. The Scoring tab explains itself with these: without the
+        // count it can only say "not enough orders yet" and not how many are
+        // still wanted.
+        update_option( 'mshield_high_value_counted', $total, false );
+        update_option( 'mshield_high_value_at', time(), false );
+
         if( $total < self::HIGH_VALUE_MIN_ORDERS ) {
 
             // Not enough to say anything. Clear rather than leave a stale
@@ -1779,9 +1928,11 @@ class db {
                     AND e.denied_count = 0
                     AND e.chargeback_count = 0
                     AND e.refund_count = 0
+                    AND ( e.trusted_until IS NULL OR e.trusted_until < %s )
                   LIMIT 5000",
                 $now,
-                $days
+                $days,
+                $now
             ) );
 
             if( empty( $ids ) ) break;

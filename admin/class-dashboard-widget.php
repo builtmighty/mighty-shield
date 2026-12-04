@@ -201,15 +201,23 @@ class dashboard_widget {
         echo '<span class="mshield-card-sub" id="mshield-chart-sub"></span>';
         echo '</div>';
 
+        // The same three classes the Dashboard's own legend uses.
+        //
+        // This used to name three hex values inline, and not by choice: the
+        // rules that colour these swatches were scoped to .mshield-app, and
+        // this widget carries .mshield-scope, so they matched nothing here.
+        // The stylesheet's legend rules are unscoped now, which is why the
+        // colours can come from the tokens -- and why this widget's chart
+        // follows the theme like everything else.
         echo '<div class="mshield-legend">';
         foreach( [
-            '#d63638' => __( 'Blocked', 'mighty-shield' ),
-            '#dba617' => __( 'Rate-limited', 'mighty-shield' ),
-            '#8c5ce6' => __( 'Flagged', 'mighty-shield' ),
-        ] as $colour => $label ) {
+            'is-blocked' => __( 'Blocked', 'mighty-shield' ),
+            'is-rate'    => __( 'Rate-limited', 'mighty-shield' ),
+            'is-flag'    => __( 'Flagged', 'mighty-shield' ),
+        ] as $class => $label ) {
             printf(
-                '<span><i style="background:%s"></i>%s</span>',
-                esc_attr( $colour ),
+                '<span><i class="%s"></i>%s</span>',
+                esc_attr( $class ),
                 esc_html( $label )
             );
         }

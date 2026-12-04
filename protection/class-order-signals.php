@@ -123,6 +123,11 @@ class order_signals {
      */
     public function assess_draft( $order, $request ) {
 
+        // A PUT is a shopper editing a draft order. assess() runs the identity
+        // graph, which is several queries per call; only the POST that places
+        // the order needs them. See store_api::is_placing().
+        if( ! store_api::is_placing( $request ) ) return;
+
         $this->assess( $order );
 
     }
@@ -464,6 +469,43 @@ class order_signals {
      *
      * @return  float   Typed, learned, or the fallback -- never 0.
      */
+    /**
+     * The threshold, where it came from, and what it was worked out from.
+     *
+     * high_value_threshold() answers "what number is in force". The Scoring
+     * tab also has to answer "why that number", because a merchant who leaves
+     * the field at 0 is handing the decision to a calculation they cannot see.
+     * An unexplained automatic threshold is worse than a typed one: it moves
+     * on its own and nothing on screen says when or by how much.
+     *
+     * @since   3.1.0
+     *
+     * @return  array   value, source (configured|learned|fallback), counted,
+     *                  needed, learned (the computed figure even when
+     *                  overridden), and updated (unix time, 0 if never).
+     */
+    public static function high_value_explained() {
+
+        $configured = (float) settings::get( 'mshield_ai_high_value_amount' );
+        $learned    = (float) get_option( 'mshield_high_value_learned', 0 );
+
+        if( $configured > 0 )  $source = 'configured';
+        elseif( $learned > 0 ) $source = 'learned';
+        else                   $source = 'fallback';
+
+        return [
+            'value'   => self::high_value_threshold(),
+            'source'  => $source,
+            'learned' => $learned,
+            'counted' => (int) get_option( 'mshield_high_value_counted', 0 ),
+            'needed'  => (int) db::HIGH_VALUE_MIN_ORDERS,
+            'window'  => 365,
+            'percent' => 95,
+            'updated' => (int) get_option( 'mshield_high_value_at', 0 ),
+        ];
+
+    }
+
     public static function high_value_threshold() {
 
         $configured = (float) settings::get( 'mshield_ai_high_value_amount' );
@@ -735,20 +777,99 @@ class order_signals {
      */
     private static function signal_phone_area( $f ) {
 
-        if( strtoupper( trim( (string) $f['country'] ) ) !== 'US' ) return null;
-
-        $state = strtoupper( trim( (string) $f['state'] ) );
-        if( $state === '' ) return null;
-
-        $area = self::us_area_code( (string) $f['phone'] );
+        // 3.1.0. This compared the billing phone with the DELIVERY state and
+        // read any ten digits as American. So every APO/FPO customer tripped
+        // it (no area code belongs to "AE"), a gift sent to another state
+        // tripped it, and a Monterrey number written the local way --
+        // 81 8xxx xxxx -- became California's 818. Now it speaks only about a
+        // number that can only be North American, and only when the area code
+        // fits neither state the order names.
+        $area = self::nanp_area_code( $f );
         if( $area === '' ) return null;
+
+        $states = [];
+        foreach( [ [ 'bill_country', 'bill_state' ], [ 'country', 'state' ] ] as [ $c, $s ] ) {
+            $country = strtoupper( trim( (string) ( $f[ $c ] ?? '' ) ) );
+            $state   = strtoupper( trim( (string) ( $f[ $s ] ?? '' ) ) );
+            if( $country !== 'US' || $state === '' || self::is_military_state( $state ) ) continue;
+            $states[] = $state;
+        }
+        $states = array_values( array_unique( $states ) );
+        if( empty( $states ) ) return null;
 
         $map = self::area_code_states();
         if( ! isset( $map[ $area ] ) ) return null;
 
-        if( in_array( $state, $map[ $area ], true ) ) return null;
+        if( array_intersect( $states, $map[ $area ] ) ) return null;
 
-        return sprintf( 'Phone area code %s belongs to %s, not %s', $area, implode( '/', $map[ $area ] ), $state );
+        return sprintf( 'Phone area code %s belongs to %s, not %s', $area, implode( '/', $map[ $area ] ), implode( ' or ', $states ) );
+
+    }
+
+    /**
+     * US military pseudo-states: Armed Forces Americas, Europe, Pacific.
+     *
+     * APO/FPO/DPO mail. No area code belongs to them, no street-address
+     * service knows them, and a deployed customer is nowhere near the state
+     * their phone or card is from. Every geographic check should treat one
+     * as "says nothing".
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $state
+     * @return  bool
+     */
+    public static function is_military_state( $state ) {
+
+        return in_array( strtoupper( trim( (string) $state ) ), [ 'AA', 'AE', 'AP' ], true );
+
+    }
+
+    /**
+     * Countries on the North American Numbering Plan that use US-style
+     * ten-digit numbers without a prefix at home.
+     *
+     * @since   3.1.0
+     */
+    const NANP_COUNTRIES = [
+        'US', 'CA', 'PR', 'VI', 'GU', 'AS', 'MP', 'UM',
+        'AG', 'AI', 'BB', 'BM', 'BS', 'DM', 'DO', 'GD', 'JM', 'KN', 'KY', 'LC', 'MS', 'SX', 'TC', 'TT', 'VC', 'VG',
+    ];
+
+    /**
+     * The NANP area code of the order's phone, or '' when the number might be
+     * from anywhere else.
+     *
+     * Ten digits are not enough: most of Latin America and much of Europe
+     * write ten-digit numbers without a country code at home. So the number
+     * counts as North American only when it says so (+1 / 001) or, with no
+     * prefix, when the billing country -- the country of the person who typed
+     * it -- is on the plan. An explicit other prefix (+52, 0044) is never
+     * North American.
+     *
+     * @since   3.1.0
+     *
+     * @param   array   $f
+     * @return  string
+     */
+    private static function nanp_area_code( $f ) {
+
+        $raw = trim( (string) ( $f['phone'] ?? '' ) );
+        if( $raw === '' ) return '';
+
+        $compact = preg_replace( '/[\s().\-\/]/', '', $raw );
+
+        if( preg_match( '/^(\+|00)(\d+)/', $compact, $m ) ) {
+            if( $m[2][0] !== '1' ) return '';
+            return self::us_area_code( $m[2] );
+        }
+
+        $country = strtoupper( trim( (string) ( $f['bill_country'] ?? '' ) ) );
+        if( $country === '' ) $country = strtoupper( trim( (string) ( $f['country'] ?? '' ) ) );
+
+        if( ! in_array( $country, self::NANP_COUNTRIES, true ) ) return '';
+
+        return self::us_area_code( $raw );
 
     }
 
@@ -762,7 +883,9 @@ class order_signals {
      */
     private static function signal_phone_voip( $f ) {
 
-        $area = self::us_area_code( (string) $f['phone'] );
+        // The same gate as the area-code check: a Mexican 800 or 55 number is
+        // not a North American toll-free or virtual range.
+        $area = self::nanp_area_code( $f );
         if( $area === '' ) return null;
 
         $extra = [];
