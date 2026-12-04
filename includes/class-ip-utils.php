@@ -73,6 +73,104 @@ class ip_utils {
     ];
 
     /**
+     * Egress ranges of the relays that put many unrelated people on one
+     * address: iCloud Private Relay (run by Akamai, Cloudflare and Fastly)
+     * and Cloudflare WARP.
+     *
+     * A refused checkout charges the network it came from, and on a relay
+     * that network is everyone else on the relay. A single /48 of WARP egress can
+     * collect thousands of refusals, so the next ordinary iPhone
+     * shopper to come through it arrived "shared with a run of refused
+     * orders". Extend or trim the list with the `mshield_shared_egress_ranges`
+     * filter.
+     *
+     * @since   3.1.0
+     */
+    const SHARED_EGRESS_RANGES = [
+        '104.28.0.0/16',      // Cloudflare: WARP and Private Relay
+        '2a09:bac0::/29',     // Cloudflare: WARP and Private Relay
+        '172.224.0.0/12',     // Akamai: Private Relay
+        '2a02:26f7::/32',     // Akamai: Private Relay
+        '2a04:4e41::/32',     // Fastly: Private Relay
+    ];
+
+    /**
+     * Autonomous systems whose consumer traffic is a relay, for addresses the
+     * ranges above miss. Read from the ASN database when one is installed.
+     *
+     * @since   3.1.0
+     */
+    const SHARED_EGRESS_ASNS = [
+        13335,  // Cloudflare (WARP, Private Relay)
+        36183,  // Akamai's network for Private Relay
+    ];
+
+    /**
+     * Whether an address is a relay exit shared by many unrelated shoppers.
+     *
+     * Its history says nothing about the next person behind it, so it is not
+     * used as an identity (entities::for_checkout(), for_order()) and is never
+     * put on the blocklist from a review.
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $ip
+     * @return  bool
+     */
+    public static function is_shared_egress( $ip ) {
+
+        static $seen = [];
+
+        $ip = (string) $ip;
+        if( ! filter_var( $ip, FILTER_VALIDATE_IP ) ) return false;
+        if( isset( $seen[ $ip ] ) ) return $seen[ $ip ];
+
+        $shared = false;
+
+        /**
+         * Filter the relay egress ranges whose addresses are not treated as
+         * anyone's identity.
+         *
+         * @since 3.1.0
+         * @param array $ranges CIDR ranges.
+         */
+        foreach( (array) apply_filters( 'mshield_shared_egress_ranges', self::SHARED_EGRESS_RANGES ) as $cidr ) {
+            if( self::ip_in_cidr( $ip, (string) $cidr ) ) {
+                $shared = true;
+                break;
+            }
+        }
+
+        // The ASN database knows relay exits the ranges do not list, since
+        // the providers add new ones. A local read, already cached per
+        // address for the order screen.
+        if( ! $shared && class_exists( __NAMESPACE__ . '\ip_data' ) ) {
+
+            $row = ip_data::get_or_fetch( $ip );
+            $asn = is_array( $row ) ? (int) ltrim( strtoupper( (string) ( $row['asname'] ?? '' ) ), 'AS' ) : 0;
+
+            if( $asn && \in_array( $asn, array_map( 'intval', (array) apply_filters( 'mshield_shared_egress_asns', self::SHARED_EGRESS_ASNS ) ), true ) ) {
+                $shared = true;
+            }
+
+        }
+
+        /**
+         * Filter whether an address is treated as a shared relay exit.
+         *
+         * @since 3.1.0
+         * @param bool   $shared
+         * @param string $ip
+         */
+        $shared = (bool) apply_filters( 'mshield_is_shared_egress', $shared, $ip );
+
+        $seen[ $ip ] = $shared;
+
+        return $shared;
+
+    }
+
+    /**
      * The address a stored order was really placed from.
      *
      * The recorder writes what get_client_ip() resolved onto the order as

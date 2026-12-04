@@ -41,6 +41,7 @@ use MightyShield\Includes\risk_levels;
 use MightyShield\Includes\response;
 use MightyShield\Includes\actions;
 use MightyShield\Includes\rescore;
+use MightyShield\Includes\backfill;
 
 class risk_recorder {
 
@@ -157,9 +158,11 @@ class risk_recorder {
 
         $identities = entities::for_checkout( $data );
 
-        $level = $this->level_with_identities( $identities );
+        $level = $this->level_with_identities( $identities, entities::proven_email() );
 
         if( ! response::refuses( $level ) ) return;
+
+        if( $this->passes( $identities, $level ) ) return;
 
         entities::record_refusal( $identities );
 
@@ -176,6 +179,7 @@ class risk_recorder {
         );
 
         if( $level === risk_levels::BANNED ) $this->persist_ban();
+        else self::allow_retry();
 
         response::tarpit();
 
@@ -208,9 +212,11 @@ class risk_recorder {
 
         $identities = entities::for_order( $order );
 
-        $level = $this->level_with_identities( $identities );
+        $level = $this->level_with_identities( $identities, entities::proven_email( $order ) );
 
         if( ! response::refuses( $level ) ) return;
+
+        if( $this->passes( $identities, $level ) ) return;
 
         entities::record_refusal( $identities );
 
@@ -225,6 +231,7 @@ class risk_recorder {
         );
 
         if( $level === risk_levels::BANNED ) $this->persist_ban();
+        else self::allow_retry();
 
         response::tarpit();
 
@@ -255,8 +262,12 @@ class risk_recorder {
      */
     public function assess_identities_classic( $data, $errors ) {
 
+        // A returning customer from before the back-catalogue window: link
+        // their earlier orders first, so this assessment can see them.
+        if( is_array( $data ) && ! empty( $data['billing_email'] ) ) backfill::catch_up_customer( (string) $data['billing_email'] );
+
         $identities = entities::for_checkout( is_array( $data ) ? $data : [] );
-        if( ! empty( $identities ) ) entities::assess( $identities );
+        if( ! empty( $identities ) ) entities::assess( $identities, entities::proven_email() );
 
         // And the network, from the cache warm_ip_cache() filled at priority
         // 0. This was only ever read at record time, after the AI review and
@@ -278,8 +289,11 @@ class risk_recorder {
 
         if( ! is_a( $order, 'WC_Order' ) ) return;
 
+        // See assess_identities_classic().
+        backfill::catch_up_customer( (string) $order->get_billing_email() );
+
         $identities = entities::for_order( $order );
-        if( ! empty( $identities ) ) entities::assess( $identities );
+        if( ! empty( $identities ) ) entities::assess( $identities, entities::proven_email( $order ) );
 
         // See assess_identities_classic().
         rescore::assess_ip_address( ip_utils::get_client_ip() );
@@ -296,13 +310,86 @@ class risk_recorder {
      * @since   1.9.0
      *
      * @param   array   $identities  type => normalized value, from entities::for_*().
+     * @param   string  $proven      Email the shopper has proven, see entities::proven_email().
      * @return  string
      */
-    private function level_with_identities( $identities ) {
+    private function level_with_identities( $identities, $proven = '' ) {
 
-        if( ! empty( $identities ) ) entities::assess( $identities );
+        if( ! empty( $identities ) ) entities::assess( $identities, $proven );
 
         return risk_context::evaluate()['risk_level'];
+
+    }
+
+    /**
+     * Whether a trusted-customer pass turns this refusal into a hold.
+     *
+     * A reviewer has vouched for one of the identities on this checkout, so
+     * it is not refused. It is not let through either: the order is created
+     * and record() carries out the level's REJECT the way it already does
+     * for an order that only reaches "rejected" once it exists -- held before
+     * payment, with the processor never contacted. A pass therefore buys a
+     * human look and nothing else. That is what makes it safe to honour on a
+     * typed email, where anyone who knows a regular's address could present
+     * it: what they get is an unpaid order sitting in the review queue. No
+     * card is authorised, so the pass is no use to a card tester either.
+     *
+     * Never for Banned. That floor is reached by a chargeback, a blocklisted
+     * identity or a blocklisted address -- a finding, not arithmetic -- and a
+     * pass a reviewer granted before it happened should not outrank it.
+     *
+     * Nothing is charged against the identities: there was no refusal.
+     *
+     * @since   3.1.0
+     *
+     * @param   array   $identities
+     * @param   string  $level
+     * @return  bool
+     */
+    /**
+     * Let the refused customer's next attempt reuse this attempt's timing
+     * token and bot-challenge pass, once.
+     *
+     * The refusal asks them to get in touch before trying again, but some
+     * will try again straight away, and neither checkout hands out fresh
+     * tokens after an error. Without this the retry scored "timing token
+     * missing" and "challenge unanswered" on top of whatever was refused --
+     * the same customer, a few seconds later, looking more like a bot purely
+     * for having been refused. Never for a ban: there is no retry to help.
+     *
+     * @since   3.1.0
+     */
+    private static function allow_retry() {
+
+        checkout_timing::allow_retry();
+        captcha::allow_retry();
+
+    }
+
+    private function passes( $identities, $level ) {
+
+        if( $level === risk_levels::BANNED ) return false;
+
+        $pass = entities::active_pass( $identities );
+        if( $pass === null ) return false;
+
+        db::log_event(
+            ip_utils::get_client_ip(),
+            'risk_engine',
+            'flagged',
+            sprintf(
+                'Refusal turned into a hold: trusted-customer pass on the %s until %s. Would have been refused (%s): %s',
+                implode( ', ', array_map( [ entities::class, 'type_label' ], $pass['types'] ) ),
+                gmdate( 'Y-m-d', (int) $pass['until'] ),
+                $level,
+                implode( '; ', risk_context::reasons() )
+            ),
+            '',
+            0,
+            risk_context::trust()
+        );
+
+        return true;
 
     }
 
@@ -338,6 +425,73 @@ class risk_recorder {
         if( empty( $ip ) ) return;
 
         rate_limiter::temp_block_ip( $ip, 'Banned by the risk engine', self::BAN_BLOCK_SECONDS );
+
+    }
+
+    /**
+     * How many earlier attempts an order keeps.
+     *
+     * @since   3.1.0
+     */
+    const ATTEMPTS_KEPT = 10;
+
+    /**
+     * Copy the rating of an earlier attempt on this order onto the order,
+     * before the new attempt's rating replaces it.
+     *
+     * mshield_risk holds one row per order, and the checkout writes it with a
+     * REPLACE. When WooCommerce reuses a pending order -- a declined card, a
+     * changed postcode, another try -- the first attempt's rating, signals
+     * and AI verdict were overwritten, and a reviewer looking at the order
+     * saw only the last attempt with no hint there had been others. The row
+     * stays one-per-order, which the reports rely on; the history lives on
+     * the order as _mshield_attempts, and in a note a reviewer will see.
+     *
+     * @since   3.1.0
+     *
+     * @param   \WC_Order   $order
+     */
+    private static function keep_earlier_attempt( $order ) {
+
+        $prior = db::get_risk( $order->get_id() );
+        if( ! $prior ) return;
+
+        $reasons = [];
+        $signals = json_decode( (string) ( $prior['signals'] ?? '' ), true );
+
+        if( is_array( $signals ) ) {
+            foreach( $signals as $signal ) {
+                if( is_array( $signal ) && ! empty( $signal['reason'] ) ) $reasons[] = (string) $signal['reason'];
+            }
+        }
+
+        $attempt = [
+            'at'        => (string) ( $prior['created_at'] ?? '' ),
+            'trust'     => (float) ( $prior['trust'] ?? 0 ),
+            'level'     => (string) ( $prior['risk_level'] ?? '' ),
+            'action'    => (string) ( $prior['action_taken'] ?? '' ),
+            'rated_by'  => (string) ( $prior['rated_by'] ?? '' ),
+            'ai_rating' => isset( $prior['ai_rating'] ) && $prior['ai_rating'] !== null ? (int) $prior['ai_rating'] : null,
+            'reasons'   => array_slice( $reasons, 0, 15 ),
+        ];
+
+        $history = $order->get_meta( '_mshield_attempts' );
+        if( ! is_array( $history ) ) $history = [];
+
+        $history[] = $attempt;
+        if( count( $history ) > self::ATTEMPTS_KEPT ) $history = array_slice( $history, -self::ATTEMPTS_KEPT );
+
+        $order->update_meta_data( '_mshield_attempts', $history );
+
+        $order->add_order_note( sprintf(
+            'MightyShield: this order was attempted before. Earlier attempt %s: trust rating %s/100 → %s, action %s%s. Signals: %s.',
+            $attempt['at'] !== '' ? wp_date( 'M j, H:i', (int) strtotime( $attempt['at'] . ' UTC' ) ) : '',
+            $attempt['trust'],
+            $attempt['level'] !== '' ? risk_levels::label( $attempt['level'] ) : 'unrated',
+            $attempt['action'] !== '' ? $attempt['action'] : 'none',
+            $attempt['ai_rating'] !== null ? sprintf( ', AI rated %d', $attempt['ai_rating'] ) : '',
+            empty( $attempt['reasons'] ) ? 'none' : implode( '; ', $attempt['reasons'] )
+        ) );
 
     }
 
@@ -432,7 +586,7 @@ class risk_recorder {
         $identities = entities::for_order( $order );
 
         if( ! empty( $identities ) ) {
-            entities::assess( $identities );
+            entities::assess( $identities, entities::proven_email( $order ) );
             entities::record( $identities, $order_id );
         }
 
@@ -462,6 +616,11 @@ class risk_recorder {
         // action_taken=reject for an order that was actually held, and the
         // report disagreed with the order in front of it.
         if( $enforcing && ! $exempt && $resolved === actions::REJECT ) $resolved = actions::HOLD_UNPAID;
+
+        // A second attempt on the same order -- WooCommerce reuses a pending
+        // order when the shopper retries -- would replace the first attempt's
+        // rating outright. Keep it on the order first.
+        self::keep_earlier_attempt( $order );
 
         // Persist BEFORE acting. The hold-before-payment action terminates the
         // request on classic checkout to stop WooCommerce reaching the payment

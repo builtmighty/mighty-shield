@@ -709,6 +709,10 @@ foreach( actions::keys() as $mshield_act ) {
                         <?php endforeach; ?>
                     </ul>
 
+                    <?php if( trim( (string) settings::get( 'mshield_refusal_note' ) ) === '' ) : ?>
+                        <div class="mshield-banner is-warning"><div><?php esc_html_e( 'Add how to reach you. Every refusal asks the customer to contact you, and without this line they have nothing to contact you with. A real customer who is refused will otherwise keep trying, and each attempt counts against them.', 'mighty-shield' ); ?></div></div>
+                    <?php endif; ?>
+
                     <p>
                         <label for="mshield_refusal_note">
                             <strong><?php esc_html_e( 'Add your own line to the end of every refusal', 'mighty-shield' ); ?></strong>

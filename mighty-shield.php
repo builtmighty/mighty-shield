@@ -668,6 +668,7 @@ function load() {
     require_once MSHIELD_PATH . 'includes/class-response.php';
     require_once MSHIELD_PATH . 'includes/class-ai-detection.php';
     require_once MSHIELD_PATH . 'includes/class-entities.php';
+    require_once MSHIELD_PATH . 'includes/class-customer-standing.php';
     // outcomes lives under protection/ but is needed on every request:
     // on_paid(), credit_settled_orders() and hold_after_payment's neighbours
     // are hooked below unconditionally, and with protection set to Disabled
@@ -690,6 +691,7 @@ function load() {
     require_once MSHIELD_PATH . 'admin/class-order-column.php';
     require_once MSHIELD_PATH . 'admin/class-dashboard-widget.php';
     require_once MSHIELD_PATH . 'admin/class-fraud-review.php';
+    require_once MSHIELD_PATH . 'admin/class-customer-lookup.php';
     require_once MSHIELD_PATH . 'admin/class-setup-wizard.php';
 
     // A site this plugin was never activated on. Network activation runs the
@@ -835,6 +837,7 @@ function load() {
         new \MightyShield\Admin\order_column();
         new \MightyShield\Admin\dashboard_widget();
         new \MightyShield\Admin\fraud_review();
+        new \MightyShield\Admin\customer_lookup();
 
         // Above the mshield_enabled guard further down, and it has to stay
         // there: choosing "Disabled" on the wizard's last step would otherwise

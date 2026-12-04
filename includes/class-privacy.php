@@ -275,8 +275,16 @@ class privacy {
                         'value' => $row['refused_count'],
                     ],
                     [
+                        'name'  => __( 'Penalty for refused checkouts, now', 'mighty-shield' ),
+                        'value' => round( entities::refusal_penalty( $row ), 1 ),
+                    ],
+                    [
                         'name'  => __( 'Reputation', 'mighty-shield' ),
                         'value' => $row['reputation'],
+                    ],
+                    [
+                        'name'  => __( 'Trusted by a reviewer until', 'mighty-shield' ),
+                        'value' => (string) ( $row['trusted_until'] ?? '' ),
                     ],
                 ],
             ];

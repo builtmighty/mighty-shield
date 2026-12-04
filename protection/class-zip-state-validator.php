@@ -216,6 +216,7 @@ class zip_state_validator {
             [ '900', '908', [ 'CA' ] ],
             [ '910', '928', [ 'CA' ] ],
             [ '930', '961', [ 'CA' ] ],
+            [ '962', '966', [ 'AP' ] ],  // Military (Pacific). Missing until 3.1.0.
             [ '967', '968', [ 'HI' ] ],
             // 969 is not just Guam. The Northern Marianas, Micronesia, the
             // Marshall Islands and Palau all live in it, and every one of them

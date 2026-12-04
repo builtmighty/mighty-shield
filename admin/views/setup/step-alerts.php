@@ -24,7 +24,7 @@ setup_wizard::form_open( 'alerts' );
 <h1 class="mshield-setup-title"><?php esc_html_e( 'Who should hear about it?', 'mighty-shield' ); ?></h1>
 
 <p class="mshield-setup-lede">
-    <?php esc_html_e( 'MightyShield emails you when something needs a person: an AI review that rated an order badly, a service it relies on that has stopped responding, or a bot challenge that has started refusing everybody. These are rare and they are not marketing. The same switch covers an order that rates badly enough to be held, whatever MightyShield did about it.', 'mighty-shield' ); ?>
+    <?php esc_html_e( 'MightyShield emails you when something needs a person: an AI review that rated an order badly, a service it relies on that has stopped responding, or a bot challenge that has started refusing everybody.', 'mighty-shield' ); ?>
 </p>
 
 <table class="form-table" role="presentation">
@@ -59,13 +59,6 @@ setup_wizard::form_open( 'alerts' );
     </tr>
 
 </table>
-
-<div class="mshield-banner">
-    <div>
-        <strong><?php esc_html_e( 'What actually arrives:', 'mighty-shield' ); ?></strong>
-        <?php esc_html_e( 'an AI review that rated an order badly, an address-verification or AI service that has stopped responding, a bot challenge that has started refusing everybody, or a wave of failed payments that looks like card testing. Service and challenge notices are sent at most once a day.', 'mighty-shield' ); ?>
-    </div>
-</div>
 
 <?php
 setup_wizard::render_controls( 'alerts' );

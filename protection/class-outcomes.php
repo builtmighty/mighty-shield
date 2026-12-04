@@ -29,6 +29,7 @@ defined( 'ABSPATH' ) || exit;
 
 use MightyShield\Includes\db;
 use MightyShield\Includes\entities;
+use MightyShield\Includes\customer_standing;
 
 class outcomes {
 
@@ -221,6 +222,8 @@ class outcomes {
         // order; the outcome stands.
         if( $existing === 'chargeback' && $outcome === 'denied' ) {
 
+            customer_standing::revoke_order( $order );
+
             $order->update_meta_data( '_mshield_review', $verdict );
             $order->add_order_note( 'MightyShield: ' . __( 'Marked as fraud by a reviewer. The chargeback already recorded against this order stands.', 'mighty-shield' ) );
             $order->save();
@@ -243,6 +246,29 @@ class outcomes {
 
         entities::record_outcome( $order->get_id(), $outcome, $weight );
 
+        // The customer, not just the order.
+        //
+        // The +3 above reaches only the identities linked to THIS order, and a
+        // refusal is never linked to an order -- it happens before one exists.
+        // So a customer refused a dozen times before a reviewer released one
+        // of their orders came out of Clean with eleven refusals still on
+        // them, refused again at their next checkout, after a note saying
+        // every penalty had been taken back. Clean now clears those refusals,
+        // the counters and blocks that came with them, and vouches for the
+        // customer for a while: see customer_standing.
+        //
+        // Fraud ends any pass. The pass was a judgement about this customer,
+        // and the judgement just changed.
+        $standing = null;
+        $until    = 0;
+
+        if( $verdict === 'clean' ) {
+            $standing = customer_standing::clear_order( $order );
+            $until    = customer_standing::trust_order( $order );
+        } else {
+            customer_standing::revoke_order( $order );
+        }
+
         $order->update_meta_data( '_mshield_review', $verdict );
         $order->update_meta_data( '_mshield_outcome', $outcome );
         $order->update_meta_data( '_mshield_outcome_weight', $weight === null ? '' : (string) $weight );
@@ -258,8 +284,8 @@ class outcomes {
             /* translators: 1: what the reviewer decided. 2: who they are. */
             __( '%1$s (%2$s)', 'mighty-shield' ),
             $verdict === 'fraud'
-                ? __( 'Marked as fraud by a reviewer. Future orders from this customer, address, card or network will be scored accordingly.', 'mighty-shield' )
-                : __( 'Marked as clean by a reviewer. Any penalty this order placed on the customer has been taken back.', 'mighty-shield' ),
+                ? __( 'Marked as fraud by a reviewer. Future orders from this customer, address, card or network will be scored accordingly, and any trusted-customer pass has ended.', 'mighty-shield' )
+                : self::clean_note( $standing, $until ),
             self::acting_user()
         ) );
         $order->save();
@@ -277,6 +303,47 @@ class outcomes {
         );
 
         return true;
+
+    }
+
+    /**
+     * What Mark as Clean did, in the words the order note uses.
+     *
+     * Says what actually happened rather than what was attempted: "has been
+     * taken back" was written on every Clean while the refusals that were
+     * keeping the customer out stayed exactly where they were.
+     *
+     * @since   3.1.0
+     *
+     * @param   array|null  $standing   customer_standing::clear_order()'s result.
+     * @param   int         $until      When the pass ends, 0 when none was given.
+     * @return  string
+     */
+    public static function clean_note( $standing, $until ) {
+
+        $parts = [ __( 'Marked as clean by a reviewer.', 'mighty-shield' ) ];
+
+        if( is_array( $standing ) && $standing['identities'] > 0 ) {
+            $parts[] = __( 'The customer\'s refused checkouts were cleared.', 'mighty-shield' );
+        }
+
+        if( is_array( $standing ) && ! empty( $standing['unblocked'] ) ) {
+            $parts[] = sprintf(
+                /* translators: %s: blocked values, e.g. an IP address. */
+                __( 'Removed from the blocklist: %s.', 'mighty-shield' ),
+                implode( ', ', $standing['unblocked'] )
+            );
+        }
+
+        if( $until > 0 ) {
+            $parts[] = sprintf(
+                /* translators: %s: date. */
+                __( 'Trusted customer until %s: a checkout that would be refused is held for review instead.', 'mighty-shield' ),
+                wp_date( get_option( 'date_format' ), $until )
+            );
+        }
+
+        return implode( ' ', $parts );
 
     }
 
@@ -474,7 +541,7 @@ class outcomes {
      *
      * @return  string
      */
-    private static function acting_user() {
+    public static function acting_user() {
 
         $user = wp_get_current_user();
 

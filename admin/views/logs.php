@@ -218,7 +218,7 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
                 <span class="mshield-mono ms-when"><?php echo esc_html( wp_date( 'H:i:s', strtotime( $log->created_at . ' UTC' ) ) ); ?></span>
                 <span class="mshield-mono ms-ip"><?php echo esc_html( $log->ip ); ?></span>
                 <span class="mshield-mono ms-endpoint"><?php echo esc_html( $log->endpoint ); ?></span>
-                <span><?php echo esc_html( $log->reason ); ?></span>
+                <span class="ms-reason" title="<?php echo esc_attr( $log->reason ); ?>"><?php echo esc_html( $log->reason ); ?></span>
                 <span class="mshield-pill <?php echo esc_attr( $pc ); ?>"><span class="dot"></span><?php echo esc_html( $al ); ?></span>
                 <?php /* A button, not a span: this is the only keyboard route into the detail drawer. */ ?>
                 <button type="button" class="details-link" data-ms-details aria-label="<?php
@@ -280,9 +280,6 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
             <p class="description">
                 <?php esc_html_e( 'MightyShield only knows the customers it has seen since you installed it, so on a new install nobody has a history and nobody earns trust. Rating your past orders fills that in, and the next real order is judged against what your store already knows instead of against nothing.', 'mighty-shield' ); ?>
             </p>
-            <p class="description">
-                <?php esc_html_e( 'Nothing is done to any order — no holds, no cancellations, no emails. Ratings from past orders are partial, because the bot, timing and device checks measure the checkout as it happens and that moment has gone.', 'mighty-shield' ); ?>
-            </p>
 
             <?php if( 'complete' === $mshield_bf['status'] || 'cancelled' === $mshield_bf['status'] ) : ?>
                 <p class="description">
@@ -305,8 +302,8 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
                     <?php esc_html_e( 'How far back', 'mighty-shield' ); ?>
                     <select name="mshield_backfill_days">
                         <option value="90"><?php esc_html_e( '90 days', 'mighty-shield' ); ?></option>
-                        <option value="365" selected><?php esc_html_e( '1 year', 'mighty-shield' ); ?></option>
-                        <option value="1095"><?php esc_html_e( '3 years', 'mighty-shield' ); ?></option>
+                        <option value="365"><?php esc_html_e( '1 year', 'mighty-shield' ); ?></option>
+                        <option value="1095" selected><?php esc_html_e( '3 years', 'mighty-shield' ); ?></option>
                         <option value="0"><?php esc_html_e( 'Everything', 'mighty-shield' ); ?></option>
                     </select>
                 </label>
@@ -532,11 +529,7 @@ $export_url = wp_nonce_url( add_query_arg( array_filter( [
                         <?php esc_html_e( 'days', 'mighty-shield' ); ?>
                         <p class="description">
                             <?php esc_html_e( 'How long MightyShield remembers the customers, addresses, cards and networks behind past orders. This is the memory the scoring reads, so it is kept far longer than the log.', 'mighty-shield' ); ?>
-                        </p>
-                        <p class="description">
-                            <?php esc_html_e( 'A chargeback, a refund, a fraud verdict or a refused checkout is never forgotten while the record is still in use — only quiet, clean records that nothing links to any more are cleared out. Set to 0 to keep everything.', 'mighty-shield' ); ?>
-                        </p>
-                    </td>
+                        </p>                    </td>
                 </tr>
             </table>
             <?php \MightyShield\Admin\admin_page::save_bar(); ?>

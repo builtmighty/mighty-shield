@@ -212,7 +212,7 @@ class card_signals {
         // card-history signal, because that one already exists and applies to
         // every identity equally.
         $identities = entities::for_order( $order );
-        if( ! empty( $identities ) ) entities::assess( $identities );
+        if( ! empty( $identities ) ) entities::assess( $identities, entities::proven_email( $order ) );
 
         // Nothing new to say. Re-dispatching the same verdict would re-flag an
         // order a merchant may already have reviewed, which is what the

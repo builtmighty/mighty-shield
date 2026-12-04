@@ -114,6 +114,37 @@ class gateways {
     ];
 
     /**
+     * Where each supported plugin can be found, keyed by the gateway ID the
+     * plugin registers (the values of 'plugins' in SUPPORTED). Linked from the
+     * plugin's name on the Payment tab.
+     *
+     * @since   3.1.0
+     */
+    const PLUGIN_PAGES = [
+        'stripe'                        => 'https://wordpress.org/plugins/woocommerce-gateway-stripe/',
+        'stripe_cc'                     => 'https://wordpress.org/plugins/woo-stripe-payment/',
+        'woocommerce_payments'          => 'https://wordpress.org/plugins/woocommerce-payments/',
+        'square_credit_card'            => 'https://wordpress.org/plugins/woocommerce-square/',
+        'authorize_net_cim_credit_card' => 'https://woocommerce.com/products/authorize-net/',
+        'braintree_credit_card'         => 'https://wordpress.org/plugins/woocommerce-gateway-paypal-powered-by-braintree/',
+        'ppcp-gateway'                  => 'https://wordpress.org/plugins/woocommerce-paypal-payments/',
+    ];
+
+    /**
+     * The page for the plugin that registers a gateway, or '' if unknown.
+     *
+     * @since   3.1.0
+     *
+     * @param   string  $gateway_id
+     * @return  string
+     */
+    public static function plugin_page( $gateway_id ) {
+
+        return self::PLUGIN_PAGES[ (string) $gateway_id ] ?? '';
+
+    }
+
+    /**
      * The caveat shown beside a brand on the Payment tab, if it has one.
      *
      * Kept out of SUPPORTED because a const cannot hold a __() call, and this
