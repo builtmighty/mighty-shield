@@ -919,7 +919,9 @@ class response {
 
         $order->update_meta_data( '_mshield_hold', 'paid' );
         $order->update_meta_data( '_mshield_flagged', 'risk_hold' );
-        $order->add_order_note( 'MightyShield: ' . __( 'Held for review after payment. The money has been taken but the order will not be fulfilled until you release it.', 'mighty-shield' ) . ( $reason !== '' ? ' ' . $reason : '' ) );
+        // Nothing about the money: a card has not been charged yet when this is
+        // written, and cash on delivery will not be. The panel reads what is true.
+        $order->add_order_note( 'MightyShield: ' . __( 'Held for review. Do not ship this order until somebody approves it.', 'mighty-shield' ) . ( $reason !== '' ? ' ' . $reason : '' ) );
         $order->save();
 
         // The card verdict and the background review arrive after the gateway

@@ -424,6 +424,23 @@ $checks = [
         $c::emails( 1, 1 );
     },
 
+    'nobody-paid-yet' => function() use ( $c ) {
+        // Cash on delivery, or a card that has yet to be charged: the order is
+        // held, and no money has moved.
+        $o = $c::parcel();
+        $o->set_payment_method( 'cod' );
+        $o->save();
+        MightyShield\Includes\response::hold_paid( $o, '' );
+        $o = wc_get_order( $o->get_id() );
+        $o->update_status( 'processing' );
+        $o     = wc_get_order( $o->get_id() );
+        $notes = implode( ' ', wp_list_pluck( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ), 'content' ) );
+        $c::same( 'held', 'needs-review', $o->get_status() );
+        $c::same( 'a note says money was taken', 0, preg_match( '/money has been taken|after payment/i', $notes ) );
+        $c::same( 'the reason says it was paid', 0, preg_match( '/after payment/i', MightyShield\Admin\order_panel::hold_reason( $o ) ) );
+        $o->set_date_paid( time() );
+        $c::same( 'the reason once it is paid', 1, preg_match( '/after payment/i', MightyShield\Admin\order_panel::hold_reason( $o ) ) );
+    },
     'late-hold' => function() use ( $c ) {
         $o = $c::order();
         $o->payment_complete();

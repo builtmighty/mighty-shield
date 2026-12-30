@@ -4,7 +4,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: MightyShield 3.1.0\n"
 "Report-Msgid-Bugs-To: https://builtmighty.com\n"
-"POT-Creation-Date: 2026-12-30 18:38+0000\n"
+"POT-Creation-Date: 2026-12-30 19:35+0000\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -654,7 +654,7 @@ msgstr ""
 msgid "Additional card verification (3-D Secure) was required for this order."
 msgstr ""
 
-#: admin/class-order-panel.php:819
+#: admin/class-order-panel.php:822
 msgid "Address could not be verified"
 msgstr ""
 
@@ -793,7 +793,7 @@ msgstr ""
 msgid "Allowlist yourself first. On the <a href=\"%s\">Access</a> tab, add your own IP address or your WordPress user account, so you can never be blocked while testing."
 msgstr ""
 
-#: admin/class-order-panel.php:1156
+#: admin/class-order-panel.php:1159
 msgid "Already marked clean. Cleared the customer's refused checkouts again and renewed their trusted-customer pass."
 msgstr ""
 
@@ -895,7 +895,7 @@ msgstr ""
 msgid "Applying will record a chargeback against every order the whole file matches, %s rows in all. Orders MightyShield already knows were charged back are left alone."
 msgstr ""
 
-#: admin/class-order-panel.php:852 templates/emails/review-order.php:52
+#: admin/class-order-panel.php:855 templates/emails/review-order.php:52
 msgid "Approve"
 msgstr ""
 
@@ -903,12 +903,12 @@ msgstr ""
 msgid "Approve and Block."
 msgstr ""
 
-#: admin/class-order-panel.php:851
+#: admin/class-order-panel.php:854
 msgid "Approve and capture"
 msgstr ""
 
 #. translators: %s: gateway error.
-#: admin/class-order-panel.php:1239
+#: admin/class-order-panel.php:1242
 msgid "Approve failed. The authorization could not be captured: %s. The order is still held for review."
 msgstr ""
 
@@ -921,7 +921,7 @@ msgid "Approve lets the order go ahead. Deny cancels it and blocks the IP addres
 msgstr ""
 
 #. translators: %s: order status, e.g. Processing.
-#: admin/class-order-panel.php:882
+#: admin/class-order-panel.php:885
 msgid "Approve moves the order to %s."
 msgstr ""
 
@@ -929,7 +929,7 @@ msgstr ""
 msgid "Approve moves the order to Processing. Block cancels it and blocks the address, then tells you to refund from the order items panel. It will not refund automatically, because that is real money moving and it should be a decision you make with the amount in front of you."
 msgstr ""
 
-#: admin/class-order-panel.php:892
+#: admin/class-order-panel.php:895
 msgid "Approve moves the order to Processing. Block cancels the order and blocks the IP, then tells you how to refund. It will not refund automatically."
 msgstr ""
 
@@ -937,15 +937,15 @@ msgstr ""
 msgid "Approve or Block it, cancel it, or refund it. Any other change of status is refused, in wp-admin, in bulk edits and through the API, so moving a held order along by mistake cannot charge the card or tell the customer it is on its way."
 msgstr ""
 
-#: admin/class-order-panel.php:879
+#: admin/class-order-panel.php:882
 msgid "Approve sends the customer back to pay."
 msgstr ""
 
-#: admin/class-order-panel.php:867
+#: admin/class-order-panel.php:870
 msgid "Approve sends the customer back to pay. Block cancels the order and blocks the IP. There is nothing to refund."
 msgstr ""
 
-#: admin/class-order-panel.php:871
+#: admin/class-order-panel.php:874
 msgid "Approve takes the money and moves the order to Processing. Block releases the authorization, cancels the order and blocks the IP, leaving nothing to refund."
 msgstr ""
 
@@ -1083,7 +1083,7 @@ msgstr ""
 msgid "Block Store API"
 msgstr ""
 
-#: admin/class-order-panel.php:1356
+#: admin/class-order-panel.php:1359
 msgid "Block attempted. The release was sent to the payment processor, which did not report back whether it completed, so the order is still held for review. Check the authorization in your processor dashboard, then block it again or cancel it by hand."
 msgstr ""
 
@@ -1091,11 +1091,11 @@ msgstr ""
 msgid "Block by"
 msgstr ""
 
-#: admin/class-order-panel.php:887
+#: admin/class-order-panel.php:890
 msgid "Block cancels the order and blocks the IP, then tells you how to refund. It will not refund automatically."
 msgstr ""
 
-#: admin/class-order-panel.php:888
+#: admin/class-order-panel.php:891
 msgid "Block cancels the order and blocks the IP. There is nothing to refund."
 msgstr ""
 
@@ -1108,7 +1108,7 @@ msgid "Block checkout protection"
 msgstr ""
 
 #. translators: %s: gateway error.
-#: admin/class-order-panel.php:1329
+#: admin/class-order-panel.php:1332
 msgid "Block failed. The authorization could not be released: %s. The order is still held for review."
 msgstr ""
 
@@ -1150,15 +1150,15 @@ msgstr ""
 msgid "Blocked email domains"
 msgstr ""
 
-#: admin/class-order-panel.php:1303
+#: admin/class-order-panel.php:1306
 msgid "Blocked in review. No payment was ever taken, so there is nothing to refund."
 msgstr ""
 
-#: admin/class-order-panel.php:1370
+#: admin/class-order-panel.php:1373
 msgid "Blocked in review. The authorization was released."
 msgstr ""
 
-#: admin/class-order-panel.php:1415
+#: admin/class-order-panel.php:1418
 msgid "Blocked in review. The payment was already captured, so refund it from the order items panel."
 msgstr ""
 
@@ -1236,7 +1236,7 @@ msgstr ""
 msgid "Browser is not what it claims to be"
 msgstr ""
 
-#: admin/class-order-panel.php:822
+#: admin/class-order-panel.php:825
 msgid "Browser looked automated"
 msgstr ""
 
@@ -1265,7 +1265,7 @@ msgid "Capture failed."
 msgstr ""
 
 #. translators: %s: gateway error.
-#: admin/class-order-panel.php:1245
+#: admin/class-order-panel.php:1248
 msgid "Capture failed: %s. The order is still held for review."
 msgstr ""
 
@@ -1361,7 +1361,7 @@ msgstr ""
 msgid "Checkout attempts per hour"
 msgstr ""
 
-#: admin/class-order-panel.php:821
+#: admin/class-order-panel.php:824
 msgid "Checkout completed implausibly fast"
 msgstr ""
 
@@ -1453,7 +1453,7 @@ msgstr ""
 msgid "Clear refused checkouts to let them back in now."
 msgstr ""
 
-#: admin/class-customer-lookup.php:92 admin/class-order-panel.php:1188
+#: admin/class-customer-lookup.php:92 admin/class-order-panel.php:1191
 msgid "Cleared this customer's refused checkouts. Their next checkout is scored on its own."
 msgstr ""
 
@@ -1524,7 +1524,7 @@ msgid "Could not download the MaxMind ASN database."
 msgstr ""
 
 #. translators: %s: gateway error.
-#: admin/class-order-panel.php:1336
+#: admin/class-order-panel.php:1339
 msgid "Could not release the authorization: %s. The order is still held for review."
 msgstr ""
 
@@ -1990,7 +1990,7 @@ msgstr ""
 msgid "Extra virtual-line area codes, one per line"
 msgstr ""
 
-#: admin/class-order-panel.php:786 admin/class-order-panel.php:817
+#: admin/class-order-panel.php:789 admin/class-order-panel.php:820
 msgid "Failed card checks"
 msgstr ""
 
@@ -2030,7 +2030,7 @@ msgstr ""
 msgid "Fields gained values with no typing, pasting or autofill behind them. A person cannot fill a form without the browser noticing."
 msgstr ""
 
-#: admin/class-order-panel.php:818
+#: admin/class-order-panel.php:821
 msgid "Filled a hidden trap field"
 msgstr ""
 
@@ -2133,15 +2133,15 @@ msgid "Flagged"
 msgstr ""
 
 #. translators: %s: name of the check that flagged the order.
-#: admin/class-order-panel.php:831
+#: admin/class-order-panel.php:834
 msgid "Flagged at checkout by %s"
 msgstr ""
 
-#: admin/class-order-panel.php:816
+#: admin/class-order-panel.php:819
 msgid "Flagged by its rating"
 msgstr ""
 
-#: includes/class-response.php:1187
+#: includes/class-response.php:1189
 msgid "Flagged by the risk rating."
 msgstr ""
 
@@ -2331,7 +2331,11 @@ msgstr ""
 msgid "Has not fired in the last 30 days"
 msgstr ""
 
-#: admin/class-order-panel.php:772 admin/class-order-panel.php:776
+#: admin/class-order-panel.php:779
+msgid "Held after checkout"
+msgstr ""
+
+#: admin/class-order-panel.php:778
 msgid "Held after payment"
 msgstr ""
 
@@ -2339,12 +2343,12 @@ msgstr ""
 msgid "Held before payment."
 msgstr ""
 
-#: admin/class-order-panel.php:815
+#: admin/class-order-panel.php:818
 msgid "Held by its rating"
 msgstr ""
 
-#: includes/class-response.php:922
-msgid "Held for review after payment. The money has been taken but the order will not be fulfilled until you release it."
+#: includes/class-response.php:924
+msgid "Held for review. Do not ship this order until somebody approves it."
 msgstr ""
 
 #: includes/class-response.php:878
@@ -2671,7 +2675,7 @@ msgstr ""
 msgid "Invalid IP."
 msgstr ""
 
-#: admin/class-order-panel.php:1000
+#: admin/class-order-panel.php:1003
 msgid "Invalid MightyShield order request."
 msgstr ""
 
@@ -2927,7 +2931,7 @@ msgstr ""
 msgid "Marked as clean by a reviewer."
 msgstr ""
 
-#: admin/class-order-panel.php:1166
+#: admin/class-order-panel.php:1169
 msgid "Marked as clean. The customer's refused checkouts were cleared and they are trusted: a checkout that would be refused is held for review instead."
 msgstr ""
 
@@ -2943,7 +2947,7 @@ msgstr ""
 msgid "Marked as fraud in review"
 msgstr ""
 
-#: admin/class-order-panel.php:1165
+#: admin/class-order-panel.php:1168
 msgid "Marked as fraud. MightyShield will weigh this against future orders from the same customer, address, card or network, and any trusted-customer pass has ended."
 msgstr ""
 
@@ -3097,7 +3101,7 @@ msgstr ""
 msgid "MightyShield's bot challenge (%1$s) is rejecting all tokens because of a configuration error: %2$s.\n\nTo avoid blocking legitimate checkouts, the challenge is temporarily failing open (allowing orders) until this is fixed.\n\nCheck the Site Key and Secret Key under MightyShield > Shielding > Bot challenge.\n\nThis alert is sent at most once per day."
 msgstr ""
 
-#: admin/class-admin-page.php:247 admin/class-admin-page.php:1695 admin/class-admin-page.php:1716 admin/class-order-panel.php:1508
+#: admin/class-admin-page.php:247 admin/class-admin-page.php:1695 admin/class-admin-page.php:1716 admin/class-order-panel.php:1511
 #: admin/class-setup-wizard.php:185 includes/class-ai-client.php:1371 protection/class-captcha.php:1564 protection/class-captcha.php:1714
 #: protection/class-smarty-address-verifier.php:126
 msgid "MightyShield:"
@@ -3107,7 +3111,7 @@ msgstr ""
 msgid "MightyShield: approved in review."
 msgstr ""
 
-#: admin/class-order-panel.php:1307 admin/class-order-panel.php:1376 admin/class-order-panel.php:1399 admin/class-order-panel.php:1419
+#: admin/class-order-panel.php:1310 admin/class-order-panel.php:1379 admin/class-order-panel.php:1402 admin/class-order-panel.php:1422
 msgid "MightyShield: blocked in review."
 msgstr ""
 
@@ -3545,7 +3549,7 @@ msgstr ""
 msgid "Nothing waiting."
 msgstr ""
 
-#: admin/class-order-panel.php:1007
+#: admin/class-order-panel.php:1010
 msgid "Nothing was changed. This order is no longer waiting for a decision."
 msgstr ""
 
@@ -3729,7 +3733,7 @@ msgid "Order"
 msgstr ""
 
 #. translators: 1: order number, 2: link to the review page.
-#: includes/class-response.php:1073
+#: includes/class-response.php:1075
 msgid "Order #%1$s is held for review, so its status was not changed. Approve or deny it here first: %2$s"
 msgstr ""
 
@@ -3747,39 +3751,39 @@ msgid "Order Assessment."
 msgstr ""
 
 #. translators: %s: order status, e.g. Processing.
-#: admin/class-order-panel.php:1279
+#: admin/class-order-panel.php:1282
 msgid "Order approved. It is now %s."
 msgstr ""
 
-#: admin/class-order-panel.php:1406
+#: admin/class-order-panel.php:1409
 msgid "Order blocked and cancelled, and the IP added to the blocklist. No payment has been recorded, so there is nothing to refund."
 msgstr ""
 
-#: admin/class-order-panel.php:1315
+#: admin/class-order-panel.php:1318
 msgid "Order blocked and cancelled, and the IP added to the blocklist. No payment was taken, so there is nothing to refund."
 msgstr ""
 
-#: admin/class-order-panel.php:1407
+#: admin/class-order-panel.php:1410
 msgid "Order blocked and cancelled. No payment has been recorded, so there is nothing to refund."
 msgstr ""
 
-#: admin/class-order-panel.php:1316
+#: admin/class-order-panel.php:1319
 msgid "Order blocked and cancelled. No payment was taken, so there is nothing to refund."
 msgstr ""
 
-#: admin/class-order-panel.php:1428
+#: admin/class-order-panel.php:1431
 msgid "Order blocked and cancelled. The payment was already captured, so refund it from the order items panel below and the order is settled."
 msgstr ""
 
-#: admin/class-order-panel.php:1427
+#: admin/class-order-panel.php:1430
 msgid "Order blocked, cancelled, and the IP added to the blocklist. The payment was already captured, so refund it from the order items panel below and the order is settled."
 msgstr ""
 
-#: admin/class-order-panel.php:1390
+#: admin/class-order-panel.php:1393
 msgid "Order blocked. The authorization was released and the order cancelled. Nothing was taken, so there is nothing to refund."
 msgstr ""
 
-#: admin/class-order-panel.php:1389
+#: admin/class-order-panel.php:1392
 msgid "Order blocked. The authorization was released, the order cancelled, and the IP added to the blocklist. Nothing was taken, so there is nothing to refund."
 msgstr ""
 
@@ -3800,7 +3804,7 @@ msgid "Order received (held for review)"
 msgstr ""
 
 #. translators: %s: checkout payment URL.
-#: admin/class-order-panel.php:1271
+#: admin/class-order-panel.php:1274
 msgid "Order released. It has not been paid for, so send the customer this link to pay: %s"
 msgstr ""
 
@@ -3998,7 +4002,7 @@ msgstr ""
 msgid "Postcode and state check"
 msgstr ""
 
-#: admin/class-order-panel.php:820
+#: admin/class-order-panel.php:823
 msgid "Postcode does not match the state"
 msgstr ""
 
@@ -4069,7 +4073,7 @@ msgid "Rated %1$d out of 100: %2$s"
 msgstr ""
 
 #. translators: 1: trust rating, 2: risk level name.
-#: admin/class-order-panel.php:1125
+#: admin/class-order-panel.php:1128
 msgid "Rated %1$s/100: %2$s. Nothing was done to the order. This is a rating, not an action."
 msgstr ""
 
@@ -4239,7 +4243,7 @@ msgid "Removed from the blocklist."
 msgstr ""
 
 #. translators: %s: blocked values, e.g. an IP address.
-#: admin/class-customer-lookup.php:98 admin/class-order-panel.php:1194 protection/class-outcomes.php:333
+#: admin/class-customer-lookup.php:98 admin/class-order-panel.php:1197 protection/class-outcomes.php:333
 msgid "Removed from the blocklist: %s."
 msgstr ""
 
@@ -4488,7 +4492,7 @@ msgstr ""
 msgid "Separate several with commas. Left empty, they go to %s, the site administrator address."
 msgstr ""
 
-#: admin/class-order-panel.php:782
+#: admin/class-order-panel.php:785
 msgid "Set by hand"
 msgstr ""
 
@@ -4704,7 +4708,7 @@ msgstr ""
 msgid "Stop, do not ship."
 msgstr ""
 
-#: admin/class-order-panel.php:765 admin/class-order-panel.php:814
+#: admin/class-order-panel.php:765 admin/class-order-panel.php:817
 msgid "Stopped before payment"
 msgstr ""
 
@@ -4912,7 +4916,7 @@ msgstr ""
 msgid "That value could not be added. It may be empty, or already on the list."
 msgstr ""
 
-#: admin/class-order-panel.php:1161
+#: admin/class-order-panel.php:1164
 msgid "That was already the recorded verdict."
 msgstr ""
 
@@ -4930,7 +4934,7 @@ msgstr ""
 msgid "The AI provider replied, but the response could not be read as JSON."
 msgstr ""
 
-#: admin/class-order-panel.php:1464
+#: admin/class-order-panel.php:1467
 msgid "The IP on this order was not added to the blocklist because it is a shared relay address (such as iCloud Private Relay or Cloudflare WARP) used by many other shoppers."
 msgstr ""
 
@@ -5273,7 +5277,7 @@ msgstr ""
 msgid "The rating."
 msgstr ""
 
-#: admin/class-order-panel.php:1366
+#: admin/class-order-panel.php:1369
 msgid "The release was sent to your payment processor, but it did not confirm the authorization was cancelled. The order is still held for review, so it stays in your queue. Check it in your processor dashboard."
 msgstr ""
 
@@ -5377,7 +5381,7 @@ msgid_plural "There were also %d other orders rated this low in the last hour."
 msgstr[0] ""
 msgstr[1] ""
 
-#: admin/class-customer-lookup.php:93 admin/class-order-panel.php:1189
+#: admin/class-customer-lookup.php:93 admin/class-order-panel.php:1192
 msgid "There were no refused checkouts to clear."
 msgstr ""
 
@@ -5443,7 +5447,7 @@ msgstr ""
 msgid "This order was rated suspicious, but the payment method does not support additional card verification, so it proceeded without it."
 msgstr ""
 
-#: includes/class-response.php:1232
+#: includes/class-response.php:1234
 msgid "This order was set to be refused before it was created, but it already existed by the time the decision ran. It has been held for review instead, and nothing has been charged."
 msgstr ""
 
@@ -5673,7 +5677,7 @@ msgstr ""
 msgid "Untouched"
 msgstr ""
 
-#: admin/class-order-panel.php:823
+#: admin/class-order-panel.php:826
 msgid "Unusually small order"
 msgstr ""
 
@@ -6016,7 +6020,7 @@ msgstr ""
 msgid "You do not have permission to manage customers."
 msgstr ""
 
-#: admin/class-order-panel.php:981
+#: admin/class-order-panel.php:984
 msgid "You do not have permission to review orders."
 msgstr ""
 

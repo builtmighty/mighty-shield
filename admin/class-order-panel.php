@@ -769,11 +769,14 @@ class order_panel {
             case 'authorized':
                 return __( 'Held on an authorization', 'mighty-shield' );
             case 'paid':
-                return __( 'Held after payment', 'mighty-shield' );
             case 'unavailable':
-                // hold_authorized() asked the gateway to authorize without
-                // charging and it could not, so the order was held anyway.
-                return __( 'Held after payment', 'mighty-shield' );
+                // 'unavailable': hold_authorized() asked the gateway to authorize
+                // without charging and it could not, so it was held anyway.
+                // Either way the money may still be to come, as it is for cash
+                // on delivery and a bank transfer.
+                return self::has_money( $order )
+                    ? __( 'Held after payment', 'mighty-shield' )
+                    : __( 'Held after checkout', 'mighty-shield' );
         }
 
         // No hold of ours is open and it is held all the same: somebody chose
