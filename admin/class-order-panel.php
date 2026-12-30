@@ -992,6 +992,11 @@ class order_panel {
 
         check_admin_referer( 'mshield_order_action_' . $order_id );
 
+        // Before the order is read, so what is read is what the last decision
+        // left behind.
+        $deciding = \in_array( $do, [ 'approve', 'block' ], true );
+        $claimed  = ! $deciding || self::claim( $order_id );
+
         $order = wc_get_order( $order_id );
 
         $allowed = [ 'rate', 'verdict_clean', 'verdict_fraud', 'approve', 'block', 'forgive' ];
@@ -1003,10 +1008,14 @@ class order_panel {
             wp_die( esc_html__( 'Invalid MightyShield order request.', 'mighty-shield' ), '', [ 'response' => 400 ] );
         }
 
+        if( ! $claimed ) {
+            $this->finish( $order, [ __( 'Nothing was changed. Somebody else is deciding this order right now. Look again in a moment.', 'mighty-shield' ), 'warning' ] );
+        }
+
         // Decided since the page was opened. A review email reaches several
         // people, and a second Approve on an order somebody else has denied
         // would take it out of Cancelled and ship it.
-        if( \in_array( $do, [ 'approve', 'block' ], true ) && ! self::needs_decision( $order ) ) {
+        if( $deciding && ! self::needs_decision( $order ) ) {
             $this->finish( $order, [ __( 'Nothing was changed. This order is no longer waiting for a decision.', 'mighty-shield' ), 'warning' ] );
         }
 
@@ -1020,8 +1029,6 @@ class order_panel {
         // verdict_* change neither, so suppressing the hold for their whole
         // request bought nothing and would have swallowed a transition some
         // other plugin made during set_manual()'s save.
-        $deciding = in_array( $do, [ 'approve', 'block' ], true );
-
         if( $deciding ) response::deciding( true );
 
         try {
@@ -1053,13 +1060,74 @@ class order_panel {
 
         } finally {
 
-            if( $deciding ) response::deciding( false );
+            if( $deciding ) {
+                response::deciding( false );
+                self::unclaim( $order_id );
+            }
 
         }
 
         fraud_review::flush_count();
 
         $this->finish( $order, $notice );
+
+    }
+
+    /**
+     * Claim an order for one decision, waiting for any other to finish.
+     *
+     * A double click sends two requests, and both find the order held. Each
+     * would approve it, and the customer would be emailed twice; an Approve and
+     * a Block together could charge a card on an order being cancelled.
+     *
+     * A lock in the database rather than an option or a transient: it goes when
+     * the request does, however the request ends, so none is ever left behind.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     * @param   int     $wait       Seconds. Taking a payment can be slow.
+     * @return  bool    False when somebody else still has it.
+     */
+    public static function claim( $order_id, $wait = 20 ) {
+
+        global $wpdb;
+
+        // Null is a database that cannot lock. Refusing then would mean no
+        // order could ever be approved there.
+        return $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', self::lock_name( $order_id ), $wait ) ) !== '0'; // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+
+    }
+
+    /**
+     * Let go of an order claimed with claim().
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    public static function unclaim( $order_id ) {
+
+        global $wpdb;
+
+        $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', self::lock_name( $order_id ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+
+    }
+
+    /**
+     * What an order's lock is called. The name is shared by every site on the
+     * database server, and cannot be longer than 64 characters.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     * @return  string
+     */
+    public static function lock_name( $order_id ) {
+
+        global $wpdb;
+
+        return 'mshield_' . md5( DB_NAME . '|' . $wpdb->prefix . '|' . (int) $order_id );
 
     }
 

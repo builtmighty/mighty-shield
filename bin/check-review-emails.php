@@ -441,6 +441,27 @@ $checks = [
         $o->set_date_paid( time() );
         $c::same( 'the reason once it is paid', 1, preg_match( '/after payment/i', MightyShield\Admin\order_panel::hold_reason( $o ) ) );
     },
+    // Two people, or one person clicking twice. The other request is a second
+    // connection to the database holding the same order.
+    'one-decision-at-a-time' => function() use ( $c ) {
+        $o     = $c::order();
+        $panel = '\MightyShield\Admin\order_panel';
+        $c::same( 'can be claimed', true, method_exists( $panel, 'claim' ) );
+        if( ! method_exists( $panel, 'claim' ) ) return;
+        $other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+        $lock  = $panel::lock_name( $o->get_id() );
+        $c::same( 'the other request has it', '1', $other->get_var( $other->prepare( 'SELECT GET_LOCK( %s, 0 )', $lock ) ) );
+        $c::same( 'refused meanwhile', false, $panel::claim( $o->get_id(), 0 ) );
+        $c::same( 'another order is free', true, $panel::claim( $o->get_id() + 1, 0 ) );
+        $panel::unclaim( $o->get_id() + 1 );
+        $other->get_var( $other->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) );
+        $c::same( 'free afterwards', true, $panel::claim( $o->get_id(), 0 ) );
+        $c::same( 'and held by us', '0', $other->get_var( $other->prepare( 'SELECT GET_LOCK( %s, 0 )', $lock ) ) );
+        $panel::unclaim( $o->get_id() );
+        $c::same( 'and let go', '1', $other->get_var( $other->prepare( 'SELECT GET_LOCK( %s, 0 )', $lock ) ) );
+        $other->close();
+    },
+
     'late-hold' => function() use ( $c ) {
         $o = $c::order();
         $o->payment_complete();
