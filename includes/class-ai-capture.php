@@ -229,13 +229,12 @@ class ai_capture {
         if( apply_filters( 'mshield_ai_authorize_only', false, $order, $gateway ) === true ) return true;
 
         // Stripe's Adaptive Pricing pays through a Checkout Session that was
-        // made before the order, and that can only charge. A saved card does
-        // not use it, even when the form still carries one.
+        // made before the order, and that can only charge. The form saying it
+        // is a saved card proves nothing: it is the shopper who sends it.
         if( $gateway === 'stripe' ) {
             // phpcs:ignore WordPress.Security.NonceVerification.Missing -- only looked at, and WooCommerce has checked its own nonce
-            $sent  = $sent ?? $_POST;
-            $token = $sent['wc-stripe-payment-token'] ?? '';
-            if( ! empty( $sent['wc_stripe_checkout_session_id'] ) && \in_array( $token, [ '', 'new' ], true ) ) return false;
+            $sent = $sent ?? $_POST;
+            if( ! empty( $sent['wc_stripe_checkout_session_id'] ) ) return false;
         }
 
         return self::supports_auth_only( $gateway );

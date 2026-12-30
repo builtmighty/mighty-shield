@@ -42,6 +42,7 @@ use MightyShield\Includes\response;
 use MightyShield\Includes\review_email;
 use MightyShield\Includes\actions;
 use MightyShield\Includes\hold;
+use MightyShield\Includes\ai_capture;
 use MightyShield\Includes\rescore;
 use MightyShield\Includes\backfill;
 
@@ -623,6 +624,10 @@ class risk_recorder {
         // customer came back with a method that can only take it. However well
         // this try rates, that one was not decided yet.
         if( $enforcing && ! $exempt && hold::cannot_reserve( $order, (string) $order->get_payment_method() ) ) $resolved = actions::HOLD_UNPAID;
+
+        // The same when this method can reserve: a better rating does not turn
+        // "reserve only" into a full charge.
+        if( $enforcing && ! $exempt && $resolved === actions::HOLD_PAID && ai_capture::to_reserve( $order ) ) $resolved = actions::HOLD_AUTHORIZED;
 
         // A second attempt on the same order -- WooCommerce reuses a pending
         // order when the shopper retries -- would replace the first attempt's

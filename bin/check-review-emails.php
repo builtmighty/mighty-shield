@@ -2049,6 +2049,15 @@ $checks = [
             remove_filter( 'mshield_detained_redirect', $end );
             $c::same( $method, $status, $c::status( $o ) );
         }
+        // The second try is to be charged and then held.
+        foreach( [ 'trusted', 'low', 'elevated', 'high', 'rejected' ] as $level ) $c::options( [ "mshield_level_{$level}_action" => 'hold_paid' ] );
+        foreach( [ 'authorized', '' ] as $before ) {
+            $o = $c::order( 'stripe' );
+            if( $before !== '' ) $o->update_meta_data( '_mshield_hold', $before );
+            $o->save();
+            $record->invoke( ( new ReflectionClass( '\MightyShield\Protection\risk_recorder' ) )->newInstance(), $o );
+            $c::same( 'charge, then hold, after ' . ( $before ?: 'nothing' ), $before ?: 'paid', wc_get_order( $o->get_id() )->get_meta( '_mshield_hold' ) );
+        }
     },
     'session-cannot-reserve' => function() use ( $c ) {
         $o = $c::order( 'stripe' );
@@ -2058,7 +2067,12 @@ $checks = [
         $_POST['wc_stripe_checkout_session_id'] = 'cs_check';
         $c::same( 'checkout session', false, \MightyShield\Includes\ai_capture::force_auth_only( $o ) );
         $_POST['wc-stripe-payment-token'] = '12';
-        $c::same( 'saved card', true, \MightyShield\Includes\ai_capture::force_auth_only( $o ) );
+        // The shopper says so, and Stripe may read it differently.
+        $c::same( 'says it is a saved card', false, \MightyShield\Includes\ai_capture::force_auth_only( $o ) );
+        unset( $_POST['wc_stripe_checkout_session_id'] );
+        $c::same( 'saved card, no session', true, \MightyShield\Includes\ai_capture::force_auth_only( $o ) );
+        $sent = [ 'payment_method' => 'x', 'wc-stripe-payment-token' => '1', 'wc_stripe_checkout_session_id' => 'cs_check' ];
+        $c::same( 'crafted block checkout', false, \MightyShield\Includes\ai_capture::force_auth_only( $o, 'stripe', $sent ) );
         unset( $_POST['wc_stripe_checkout_session_id'], $_POST['wc-stripe-payment-token'] );
     },
     'own-capture-rule-loses' => function() use ( $c ) {
@@ -2115,7 +2129,17 @@ $checks = [
         };
         $c::same( 'terms not ticked', 'pending', $try( [ 'payment_method' => 'cod', 'terms-field' => '1' ] ) );
         $c::same( 'terms ticked', 'needs-review', $try( [ 'payment_method' => 'cod', 'terms-field' => '1', 'terms' => 'on' ] ) );
-        $c::same( 'not offered', 'pending', $try( [ 'payment_method' => 'no_such_method' ] ) );
+        $c::same( 'no such method', 'pending', $try( [ 'payment_method' => 'no_such_method' ] ) );
+        // WooCommerce only looks at the order's own country after this.
+        $hide = function( $gateways ) { unset( $gateways['cod'] ); return $gateways; };
+        add_filter( 'woocommerce_available_payment_gateways', $hide );
+        $c::same( "hidden by the shopper's country", 'needs-review', $try( [ 'payment_method' => 'cod' ] ) );
+        remove_filter( 'woocommerce_available_payment_gateways', $hide );
+        $cod = WC()->payment_gateways()->payment_gateways()['cod'];
+        $was = $cod->enabled;
+        $cod->enabled = 'no';
+        $c::same( 'method switched off', 'pending', $try( [ 'payment_method' => 'cod' ] ) );
+        $cod->enabled = $was;
         $c::same( 'Observe mode', 'pending', $try( [ 'payment_method' => 'cod' ], [ 'mshield_enforcement_mode' => 'observe' ] ) );
         $c::same( 'switched off', 'pending', $try( [ 'payment_method' => 'cod' ], [ 'mshield_enabled' => 'no' ] ) );
     },

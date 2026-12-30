@@ -420,7 +420,11 @@ class hold {
 
         // phpcs:enable
 
-        if( ! isset( WC()->payment_gateways()->get_available_payment_gateways()[ $gateway ] ) ) return;
+        // Switched on is enough. Which methods are offered depends on the
+        // address, and WooCommerce changes that to the order's after this.
+        $method = WC()->payment_gateways()->payment_gateways()[ $gateway ] ?? null;
+
+        if( ! $method || $method->enabled !== 'yes' ) return;
 
         if( self::cannot_reserve( $order, $gateway ) ) response::detain_classic( $order );
 
