@@ -194,7 +194,7 @@ Fixes three network checks that had never worked and removes a blocking request 
 == Changelog ==
 
 = 3.2.0 =
-* New: orders MightyShield holds have their own status, Needs Review, instead of On hold. They go straight to it, without passing through Processing or On hold, so the emails, app alerts and card charges those set off never start. You can also set it by hand on any order to stop it.
+* New: orders MightyShield holds have their own status, Needs Review, instead of On hold. They go straight to it, without passing through Processing or On hold, so the emails, app alerts and card charges those set off never start. You can also set it by hand on any order to stop it. Customers see On hold in their account.
 * New: approving an order sends it where it was heading, and WooCommerce's own emails go out then, once each. A bank transfer goes to On hold to wait for the money.
 * New: a customer whose order is held at checkout gets a plain receipt that does not mention the review, in place of WooCommerce's "on hold" email. Turn it off under WooCommerce > Settings > Emails.
 * Changed: undecided orders that earlier versions left On hold move to Needs Review once, in the background, with a note and no emails.
@@ -214,6 +214,10 @@ Fixes three network checks that had never worked and removes a blocking request 
 * Fixed: Block on a card reserved through the official Stripe plugin released the money but left the order waiting in the queue. Stripe is asked whether the money was released, and the order is cancelled when it was.
 * Fixed: on stores using WooCommerce's older order storage, orders that were flagged but not held never appeared in Fraud Review.
 * Fixed: with WooCommerce Subscriptions, holding an order marked every renewal of its subscription to be held as well, even after the order was approved.
+* Fixed: on the block checkout, an order with nothing to pay was not held when its rating said to hold it before payment.
+* Fixed: an order approved before payment is held again when the card it is then paid with fails its checks. It used to go through.
+* Fixed: with Payment Plugins for Stripe, a reserved payment captured in the Stripe dashboard still read as reserved, so approving it tried to take the money again.
+* Fixed: an order whose payment MightyShield cannot confirm says to check with your payment processor. It used to say there was nothing to refund.
 
 = 3.1.0 =
 * Fixed: a real customer who was refused a few times could never check out again. Every refusal counted against their email, phone and address forever, so after three they were marked as having a poor history, which got them refused again. Refusals now fade, losing half their weight every seven days, and retries within the same hour count once. A customer who was only ever refused is back to normal within a few weeks without anybody doing anything. Existing customers are converted on upgrade.
