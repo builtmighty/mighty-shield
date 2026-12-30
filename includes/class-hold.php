@@ -120,7 +120,7 @@ class hold {
 
         // A payment can still be recorded, the order can still be edited, and
         // the sales reports still count it.
-        add_filter( 'woocommerce_valid_order_statuses_for_payment_complete', [ __CLASS__, 'beside_on_hold' ] );
+        add_filter( 'woocommerce_valid_order_statuses_for_payment_complete', [ __CLASS__, 'can_be_paid' ], 10, 2 );
         add_filter( 'woocommerce_reports_order_statuses', [ __CLASS__, 'beside_on_hold' ] );
         add_filter( 'wc_order_is_editable', [ __CLASS__, 'editable' ], 10, 2 );
 
@@ -200,6 +200,27 @@ class hold {
         }
 
         return $statuses;
+
+    }
+
+    /**
+     * Let a payment complete on a held order, once.
+     *
+     * Stripe tells the store about some payments a second time, and only skips
+     * an order it can see has moved on. A held one has not, so its payment was
+     * completed again, along with whatever other plugins do when one is.
+     *
+     * @since   3.2.0
+     *
+     * @param   mixed           $statuses
+     * @param   \WC_Order|null  $order
+     * @return  mixed
+     */
+    public static function can_be_paid( $statuses, $order = null ) {
+
+        if( $order instanceof \WC_Order && self::is_held( $order ) && $order->get_date_paid() ) return $statuses;
+
+        return self::beside_on_hold( $statuses );
 
     }
 

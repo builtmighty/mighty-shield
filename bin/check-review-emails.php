@@ -485,6 +485,26 @@ $checks = [
         }
     },
 
+    // Stripe tells a store about a payment again, and a held order looks to it
+    // like one still waiting for the money.
+    'paid-once' => function() use ( $c ) {
+        $o = $c::order();
+        response::hold_paid( $o, 'Check.' );
+        $times = 0;
+        $count = function() use ( &$times ) { $times++; };
+        add_action( 'woocommerce_payment_complete', $count );
+        $o->payment_complete( 'first' );
+        $paid = wc_get_order( $o->get_id() )->get_date_paid();
+        wc_get_order( $o->get_id() )->payment_complete( 'first' );
+        remove_action( 'woocommerce_payment_complete', $count );
+        $f = wc_get_order( $o->get_id() );
+        $c::same( 'status', 'needs-review', $f->get_status() );
+        $c::same( 'completed', 1, $times );
+        $c::same( 'paid date', $paid->getTimestamp(), $f->get_date_paid()->getTimestamp() );
+        $c::decide( $o, 'approve' );
+        $c::same( 'still approves', true, in_array( $c::status( $o ), [ 'processing', 'completed' ], true ) );
+    },
+
     'late-hold' => function() use ( $c ) {
         $o = $c::order();
         $o->payment_complete();
