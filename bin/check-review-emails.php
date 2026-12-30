@@ -1496,6 +1496,20 @@ $checks = [
         response::hold_paid( wc_get_order( $o->get_id() ), 'Again.' );
         $c::same( 'approved again', 'processing', $c::status( $o ) );
     },
+    // The one email that stops a parcel is never dropped to save on email.
+    'stop-email-in-a-flood' => function() use ( $c ) {
+        add_filter( 'mshield_review_emails_per_hour', $cap = function() { return 1; } );
+        for( $i = 0; $i < 3; $i++ ) { $o = $c::order(); $c::hold_unpaid( $o ); }
+        $o = $c::parcel();
+        $o->payment_complete( 'x' );
+        $c::same( 'staff were told to ship', true, wc_get_order( $o->get_id() )->get_new_order_email_sent() );
+        $c::$sent = [];
+        response::hold_paid( wc_get_order( $o->get_id() ), 'Late.' );
+        $c::end_request();
+        remove_filter( 'mshield_review_emails_per_hour', $cap );
+        $c::emails( 0, 1 );
+        $c::same( 'says stop', true, stripos( end( $c::$sent )['subject'] ?? '', 'stop' ) !== false );
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );

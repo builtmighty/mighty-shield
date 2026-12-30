@@ -165,12 +165,21 @@ class review_email {
         // An attack is a hundred held orders in ten minutes. After so many in
         // an hour staff get one email pointing at the queue, then nothing
         // more; the queue has every order either way.
-        $cap    = max( 1, (int) apply_filters( 'mshield_review_emails_per_hour', 25 ) );
-        $number = self::count_one();
+        //
+        // Except an order staff have already been told to ship. "Stop" always
+        // goes out, and takes nobody else's place.
+        $summary = false;
 
-        if( $number > $cap + 1 ) return;
+        if( ! $order->get_new_order_email_sent() ) {
 
-        $summary = $number > $cap;
+            $cap    = max( 1, (int) apply_filters( 'mshield_review_emails_per_hour', 25 ) );
+            $number = self::count_one();
+
+            if( $number > $cap + 1 ) return;
+
+            $summary = $number > $cap;
+
+        }
 
         // This runs inside a checkout or a payment webhook. A mail plugin that
         // throws must not take either of them down.
