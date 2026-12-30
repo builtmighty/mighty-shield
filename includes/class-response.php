@@ -425,6 +425,30 @@ class response {
 
         self::mark_detained( $order, $reason );
 
+        // Ending the request here would cut off everybody after us on this
+        // hook. WooCommerce Subscriptions is one: it makes the subscription
+        // there, from the cart, so the customer paid later and had none.
+        $hook = 'woocommerce_checkout_order_processed';
+
+        if( doing_action( $hook ) ) {
+            add_action( $hook, function() use ( $order ) { self::end_classic( $order ); }, PHP_INT_MAX );
+            return;
+        }
+
+        self::end_classic( $order );
+
+    }
+
+    /**
+     * Send the shopper to the order received page, before WooCommerce gets to
+     * the payment.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     */
+    private static function end_classic( $order ) {
+
         if( function_exists( 'wc_empty_cart' ) ) wc_empty_cart();
 
         $url = $order->get_checkout_order_received_url();
@@ -493,9 +517,11 @@ class response {
         // payment, and the handler below would never run.
         if( ! $order->needs_payment() ) {
             self::hold_paid( $order, $reason );
-            return;
         }
 
+        // Even then, because a free trial can turn out to need a card once
+        // WooCommerce Subscriptions has had its turn.
+        //
         // Remember why, so the substituted handler can write the note.
         $order->update_meta_data( '_mshield_detain_reason', $reason );
         $order->save();
@@ -1011,7 +1037,9 @@ class response {
      */
     public static function is_due( $order ) {
 
-        if( (string) $order->get_meta( '_mshield_review' ) !== '' ) return false;
+        // Fraud is a verdict too, and no reason to let it through. It can be
+        // given while the customer is still paying.
+        if( ! \in_array( (string) $order->get_meta( '_mshield_review' ), [ '', 'fraud' ], true ) ) return false;
         if( (string) $order->get_meta( '_mshield_ai_decision' ) !== '' ) return false;
 
         return self::is_marked( $order );
@@ -1178,8 +1206,10 @@ class response {
                 break;
 
             case actions::HOLD_AUTHORIZED:
-                // Already reserved and held: nothing further to arrange.
-                if( $order->get_meta( '_mshield_hold' ) === 'authorized' ) break;
+                // Already reserved and held: nothing further to arrange. One
+                // still waiting to be paid is on a second card after the first
+                // was declined, and that one has to be reserved as well.
+                if( $order->get_meta( '_mshield_hold' ) === 'authorized' && hold::is_placed( $order ) ) break;
                 if( self::hold_authorized( $order, $reason ) ) break;
 
                 // The processor could not reserve without charging. The note

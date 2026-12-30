@@ -1505,7 +1505,11 @@ class order_panel {
 
             }
 
-            $order->add_order_note( 'MightyShield: ' . __( 'Blocked in review. The authorization was released.', 'mighty-shield' ) );
+            $refunded = ( $result === ai_capture::REFUNDED );
+
+            $order->add_order_note( 'MightyShield: ' . ( $refunded
+                ? __( 'Blocked in review. The payment had already been captured, so the payment gateway refunded it in full.', 'mighty-shield' )
+                : __( 'Blocked in review. The authorization was released.', 'mighty-shield' ) ) );
             $order->save();
 
             // Some gateways cancel the order themselves once the void lands.
@@ -1522,6 +1526,13 @@ class order_panel {
                 'blocked',
                 'Order #' . $order->get_id() . ' blocked in review, authorization released'
             );
+
+            if( $refunded ) {
+                return [ $blocked
+                    ? __( 'Order blocked and cancelled, and the IP added to the blocklist. The payment had already been captured, so it was refunded in full.', 'mighty-shield' )
+                    : __( 'Order blocked and cancelled. The payment had already been captured, so it was refunded in full.', 'mighty-shield' ),
+                    'success' ];
+            }
 
             return [ $blocked
                 ? __( 'Order blocked. The authorization was released, the order cancelled, and the IP added to the blocklist. Nothing was taken, so there is nothing to refund.', 'mighty-shield' )

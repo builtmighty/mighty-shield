@@ -485,6 +485,13 @@ class ai_capture {
     const UNCONFIRMED = 'unconfirmed';
 
     /**
+     * The money had been taken after all, and the gateway gave it back.
+     *
+     * @since   3.2.0
+     */
+    const REFUNDED = 'refunded';
+
+    /**
      * Whether Stripe says a reserved payment has been let go.
      *
      * @since   3.2.0
@@ -553,6 +560,10 @@ class ai_capture {
                     $result = $gateway->void_charge( $order );
 
                     if( is_wp_error( $result ) ) return $result;
+
+                    // Captured in the Stripe dashboard, and the order has not
+                    // heard yet: void_charge() refunds it in full instead.
+                    if( ( $result->object ?? '' ) === 'refund' ) return self::REFUNDED;
 
                     return $result ? true : self::UNCONFIRMED;
 

@@ -194,7 +194,7 @@ class review_email {
         // summary is not about this order, so it does not count as one.
         if( $sent && ! $summary ) {
             $order->update_meta_data( self::SENT, gmdate( 'Y-m-d H:i:s' ) );
-            $order->save_meta_data();
+            $order->save();
         }
 
     }
@@ -235,7 +235,7 @@ class review_email {
         ) );
 
         $order->update_meta_data( self::NOTED, 'yes' );
-        $order->save_meta_data();
+        $order->save();
 
     }
 

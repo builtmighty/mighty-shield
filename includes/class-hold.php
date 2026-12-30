@@ -135,6 +135,9 @@ class hold {
         // Approved, a held order reads as newly paid to whoever was waiting.
         add_filter( 'woocommerce_valid_order_statuses_for_payment', [ __CLASS__, 'was_unpaid' ], 10, 2 );
         add_filter( 'wc_subscriptions_object_data', [ __CLASS__, 'keep_off_renewals' ] );
+        add_filter( 'woocommerce_subscription_needs_payment', [ __CLASS__, 'subscription_waits' ], 10, 2 );
+
+        add_filter( 'rest_post_dispatch', [ __CLASS__, 'hide_from_shopper' ], 10, 3 );
 
         // Last, so nothing changes the status after this has looked at it.
         add_action( 'woocommerce_before_order_object_save', [ __CLASS__, 'before_save' ], PHP_INT_MAX );
@@ -324,7 +327,9 @@ class hold {
      */
     public static function page_starts( $template, $on = true ) {
 
-        self::$on_a_page = (bool) $on;
+        // Not the order received page: some gateways finish the payment while
+        // it is printed, and it does not name the status.
+        self::$on_a_page = $on && ! ( function_exists( 'is_order_received_page' ) && is_order_received_page() );
 
         return $template;
 
@@ -338,7 +343,7 @@ class hold {
      * @param   \WC_Order   $order
      * @return  bool
      */
-    private static function is_placed( $order ) {
+    public static function is_placed( $order ) {
 
         return ! \in_array( $order->get_status(), self::NOT_PLACED, true );
 
@@ -369,12 +374,16 @@ class hold {
         $order->set_status( self::STATUS, (string) ( $change['note'] ?? '' ), ! empty( $change['manual'] ) );
         $order->set_date_completed( $stored->get_date_completed() );
 
-        // Otherwise the date stays: some gateways record a payment only by
-        // moving the order to Processing. Not where the card was only to be
-        // reserved, though: some move those there too.
-        $reserved = (string) $stored->get_meta( '_mshield_hold' ) === 'authorized' && ! isset( self::$paying[ $order->get_id() ] );
+        // WooCommerce dates any order moved to Processing as paid. Without a
+        // transaction that is an invoice nobody has paid. Payment Plugins for
+        // Stripe moves reserved cards there too, and calls payment_complete()
+        // for the ones it has charged.
+        $paying  = isset( self::$paying[ $order->get_id() ] );
+        $guessed = ! $paying && ( (string) $order->get_transaction_id() === ''
+            || $order->get_payment_method() === 'stripe_cc'
+            || (string) $stored->get_meta( '_mshield_hold' ) === 'authorized' );
 
-        if( $unpaid || $reserved ) $order->set_date_paid( $stored->get_date_paid() );
+        if( $unpaid || $guessed ) $order->set_date_paid( $stored->get_date_paid() );
 
     }
 
@@ -681,6 +690,56 @@ class hold {
     }
 
     /**
+     * Keep a subscription waiting while its order is held.
+     *
+     * WooCommerce Subscriptions lets a customer switch a suspended subscription
+     * back on unless its last order is unpaid or On hold. It does not know
+     * Needs Review, so a held renewal let them do it without paying.
+     *
+     * @since   3.2.0
+     *
+     * @param   bool                $needs
+     * @param   \WC_Subscription    $subscription
+     * @return  bool
+     */
+    public static function subscription_waits( $needs, $subscription ) {
+
+        if( $needs ) return $needs;
+
+        return self::is_held( $subscription->get_parent() )
+            || ( function_exists( 'wcs_get_last_non_early_renewal_order' ) && self::is_held( wcs_get_last_non_early_renewal_order( $subscription ) ) );
+
+    }
+
+    /**
+     * Say On hold in what the block checkout tells the shopper's browser.
+     *
+     * Somebody testing stolen cards reads that answer, and it would tell them
+     * which ones were noticed.
+     *
+     * @since   3.2.0
+     *
+     * @param   mixed               $response
+     * @param   \WP_REST_Server     $server
+     * @param   \WP_REST_Request    $request
+     * @return  mixed
+     */
+    public static function hide_from_shopper( $response, $server, $request ) {
+
+        if( ! $response instanceof \WP_REST_Response || strpos( $request->get_route(), '/wc/store/' ) !== 0 ) return $response;
+
+        $data = $response->get_data();
+
+        if( \is_array( $data ) && ( $data['status'] ?? '' ) === self::STATUS ) {
+            $data['status'] = 'on-hold';
+            $response->set_data( $data );
+        }
+
+        return $response;
+
+    }
+
+    /**
      * Let a held order go, and send it where it was headed.
      *
      * Moves no money. Call between response::deciding( true ) and ( false ).
@@ -698,8 +757,17 @@ class hold {
         // The marks that asked for the hold are spent. A later refund can wipe
         // the reviewer's verdict, and with these still set the order would be
         // held all over again.
-        if( (string) $order->get_meta( '_mshield_hold' ) !== '' ) $order->update_meta_data( '_mshield_hold', 'released' );
-        if( response::is_detained( $order ) ) $order->update_meta_data( '_mshield_detained', 'released' );
+        $detained = response::is_detained( $order );
+
+        if( $detained ) $order->update_meta_data( '_mshield_detained', 'released' );
+
+        if( $detained && ! $order->get_date_paid() ) {
+            // Nobody has paid, so whatever else marked it said nothing about
+            // the card. hold_paid() asks for a new decision when that comes.
+            $order->delete_meta_data( '_mshield_hold' );
+        } elseif( $detained || (string) $order->get_meta( '_mshield_hold' ) !== '' ) {
+            $order->update_meta_data( '_mshield_hold', 'released' );
+        }
         $order->delete_meta_data( self::HEADED_FOR );
         review_email::forget( $order );
 
@@ -770,9 +838,6 @@ class hold {
      */
     public static function move_old() {
 
-        // A job that was already waiting when the plugin was switched off.
-        if( strpos( (string) get_option( self::MOVE, '' ), 'off:' ) === 0 ) return;
-
         $moved = 0;
 
         foreach( self::marked_on_hold() as $id ) {
@@ -782,6 +847,8 @@ class hold {
                 return;
             }
 
+            if( self::is_switched_off() ) return;
+
             $order = wc_get_order( $id );
             if( ! $order instanceof \WC_Order || ! self::is_old_hold( $order ) ) continue;
 
@@ -790,8 +857,9 @@ class hold {
             if( (string) $order->get_meta( self::PUT_BACK ) === '' ) {
                 // Held before payment: nobody has been asked for the money yet.
                 // Cash on delivery is packed first and paid at the door, so it
-                // never waits On hold for money.
-                $to = $order->get_payment_method() === 'cod' ? 'processing' : 'on-hold';
+                // never waits On hold for money. Unless there is something to
+                // download: WooCommerce keeps that back until it is paid for.
+                $to = $order->get_payment_method() === 'cod' && ! $order->has_downloadable_item() ? 'processing' : 'on-hold';
                 $order->update_meta_data( self::HEADED_FOR, response::is_detained( $order ) ? 'pending' : $to );
                 $order->update_meta_data( self::WAS_IN, 'on-hold' );
             }
@@ -802,8 +870,29 @@ class hold {
 
         }
 
+        if( self::is_switched_off() ) return;
+
         update_option( self::MOVE, 'done', true );
         delete_transient( 'mshield_ai_pending_count' );
+
+    }
+
+    /**
+     * Whether the plugin has been switched off, possibly since this request
+     * began: a batch can be halfway through when somebody deactivates it.
+     *
+     * @since   3.2.0
+     *
+     * @return  bool
+     */
+    private static function is_switched_off() {
+
+        global $wpdb;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the cached copy is this request's own
+        $state = (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::MOVE ) );
+
+        return strpos( $state, 'off:' ) === 0;
 
     }
 

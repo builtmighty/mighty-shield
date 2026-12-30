@@ -218,6 +218,11 @@ Fixes three network checks that had never worked and removes a blocking request 
 * Fixed: an order approved before payment is held again when the card it is then paid with fails its checks. It used to go through.
 * Fixed: with Payment Plugins for Stripe, a reserved payment captured in the Stripe dashboard still read as reserved, so approving it tried to take the money again.
 * Fixed: an order whose payment MightyShield cannot confirm says to check with your payment processor. It used to say there was nothing to refund.
+* Fixed: with WooCommerce Subscriptions and the classic checkout, an order held before payment never got its subscription, so a customer who was approved and paid once was never billed again.
+* Fixed: an order marked Fraud while the customer was still paying went through when the payment arrived. It is held now.
+* Fixed: when a card was declined and the customer tried another on an order set to be reserved only, the second card was charged in full.
+* Fixed: a background AI review that ran late could put an order somebody had already approved back on hold.
+* Fixed: with Payment Plugins for Stripe, blocking an order whose reserved payment had already been captured said there was nothing to refund, when the gateway had refunded it.
 
 = 3.1.0 =
 * Fixed: a real customer who was refused a few times could never check out again. Every refusal counted against their email, phone and address forever, so after three they were marked as having a poor history, which got them refused again. Refusals now fade, losing half their weight every seven days, and retries within the same hour count once. A customer who was only ever refused is back to normal within a few weeks without anybody doing anything. Existing customers are converted on upgrade.

@@ -218,9 +218,12 @@ class mshield_email_check {
     public static function defer( $on ) {
         $from  = [ 'WC_Emails', $on ? 'send_transactional_email' : 'queue_transactional_email' ];
         $to    = [ 'WC_Emails', $on ? 'queue_transactional_email' : 'send_transactional_email' ];
-        $queue = new ReflectionProperty( 'WC_Emails', 'deferred_queue' );
-        $queue->setAccessible( true );
-        $queue->setValue( null, $on ? wc_get_container()->get( \Automattic\WooCommerce\Internal\Email\DeferredEmailQueue::class ) : null );
+        // WooCommerce before it had a queue class of its own kept it elsewhere.
+        if( property_exists( 'WC_Emails', 'deferred_queue' ) ) {
+            $queue = new ReflectionProperty( 'WC_Emails', 'deferred_queue' );
+            $queue->setAccessible( true );
+            $queue->setValue( null, $on ? wc_get_container()->get( \Automattic\WooCommerce\Internal\Email\DeferredEmailQueue::class ) : null );
+        }
         foreach( array_keys( $GLOBALS['wp_filter'] ) as $hook ) {
             if( has_action( $hook, $from ) === false ) continue;
             remove_action( $hook, $from, 10 );
@@ -230,7 +233,8 @@ class mshield_email_check {
 
     /** Run what defer() put off, as the background queue would. */
     public static function run_deferred() {
-        wc_get_container()->get( \Automattic\WooCommerce\Internal\Email\DeferredEmailQueue::class )->dispatch();
+        // Not there on the oldest WooCommerce this supports.
+        if( class_exists( \Automattic\WooCommerce\Internal\Email\DeferredEmailQueue::class ) ) wc_get_container()->get( \Automattic\WooCommerce\Internal\Email\DeferredEmailQueue::class )->dispatch();
         foreach( as_get_scheduled_actions( [ 'hook' => 'woocommerce_send_queued_transactional_email', 'status' => 'pending', 'per_page' => 50, 'order' => 'ASC' ] ) as $id => $job ) {
             as_unschedule_action( $job->get_hook(), $job->get_args(), $job->get_group() );
             do_action_ref_array( $job->get_hook(), array_values( $job->get_args() ) );
@@ -1421,6 +1425,7 @@ $checks = [
             $renewal->save();
             $renewal->payment_complete( 'x' );
             $c::same( "$hold: subscription, renewal held", 'on-hold', wcs_get_subscription( $sub->get_id() )->get_status() );
+            $c::same( "$hold: customer can reactivate it", false, ! wcs_get_subscription( $sub->get_id() )->needs_payment() );
             $c::decide( $renewal, 'approve' );
             $c::same( "$hold: subscription, renewal approved", 'active', wcs_get_subscription( $sub->get_id() )->get_status() );
         }
@@ -1455,6 +1460,20 @@ $checks = [
         response::hold_paid( $o, 'Check.' );
         $o->update_status( 'processing' );
         $c::same( 'cash on delivery', 'No payment yet', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+
+        // Payment Plugins set to reserve only, with reserved orders in Processing.
+        $o = $c::parcel();
+        $o->set_payment_method( 'stripe_cc' );
+        response::hold_paid( $o, 'Check.' );
+        $o->set_transaction_id( 'ch_check' );
+        $o->update_status( 'processing' );
+        $c::same( 'reserved by the gateway itself', 'Check with processor', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+
+        // An invoice nobody has paid.
+        $o = $c::parcel();
+        response::hold_paid( $o, 'Check.' );
+        $o->update_status( 'processing' );
+        $c::same( 'invoice', 'No payment yet', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
     },
     // Nothing to pay, so WooCommerce never asks a gateway for anything.
     'free-order' => function() use ( $c ) {
@@ -1466,6 +1485,7 @@ $checks = [
             if( $checkout === 'block' ) {
                 // The route's own test, then what it does next.
                 response::detain_store_api( $o, 'Check.' );
+                $c::same( 'a free trial that asks for a card would reach the gateway', true, (bool) has_action( 'woocommerce_rest_checkout_process_payment_with_context', [ 'MightyShield\\Includes\\response', 'store_api_payment_result' ] ) );
                 if( ! $o->needs_payment() ) $o->payment_complete();
             } else {
                 $c::hold_unpaid( $o );
@@ -1557,6 +1577,7 @@ $checks = [
         $o->update_status( 'on-hold' );
         $c::same( 'held', 'needs-review', $c::status( $o ) );
         wc_get_order( $o->get_id() )->delete( false );
+        wp_cache_flush(); // WooCommerce 8.0 goes on reading its old copy
         $c::same( 'binned', 'trash', $c::status( $o ) );
         $f = wc_get_order( $o->get_id() );
         method_exists( $f, 'untrash' ) ? $f->untrash() : wp_untrash_post( $o->get_id() );
@@ -1625,6 +1646,104 @@ $checks = [
         wp_set_current_user( 0 );
         \MightyShield\Includes\hold::page_starts( 'x.php', false );
     },
+    // The hold before payment on classic checkout ends the request. Whoever is
+    // waiting on the same hook still has to have their turn first.
+    'classic-hold-lets-others-finish' => function() use ( $c ) {
+        global $wp_filter;
+        $hook = 'woocommerce_checkout_order_processed';
+        $kept = $wp_filter[ $hook ] ?? null;
+        unset( $wp_filter[ $hook ] );
+        $o    = $c::parcel();
+        $seen = [];
+        add_action( $hook, function() use ( $o ) { response::detain_classic( $o, 'Check.' ); }, 50 );
+        // Where WooCommerce Subscriptions makes the subscription.
+        add_action( $hook, function() use ( &$seen, $c, $o ) { $seen[] = 'subscription'; $seen[] = $c::status( $o ); }, 100 );
+        // Where the request ends.
+        $end = function() use ( &$seen ) { $seen[] = 'redirect'; throw new \Exception( 'ended' ); };
+        add_filter( 'mshield_detained_redirect', $end );
+        try { do_action( $hook, $o->get_id(), [], $o ); $seen[] = 'went on to payment'; } catch( \Exception $e ) {}
+        remove_filter( 'mshield_detained_redirect', $end );
+        if( $kept ) $wp_filter[ $hook ] = $kept; else unset( $wp_filter[ $hook ] );
+        $c::same( 'order', [ 'subscription', 'needs-review', 'redirect' ], $seen );
+    },
+    'fraud-verdict-before-payment' => function() use ( $c ) {
+        $o = $c::parcel();
+        response::hold_paid( $o, 'Check.' );
+        \MightyShield\Protection\outcomes::set_manual( wc_get_order( $o->get_id() ), 'fraud' );
+        wc_get_order( $o->get_id() )->payment_complete( 'x' );
+        $c::same( 'called fraud', 'needs-review', $c::status( $o ) );
+        $o = $c::parcel();
+        response::hold_paid( $o, 'Check.' );
+        \MightyShield\Protection\outcomes::set_manual( wc_get_order( $o->get_id() ), 'clean' );
+        wc_get_order( $o->get_id() )->payment_complete( 'x' );
+        $c::same( 'called clean', 'processing', $c::status( $o ) );
+    },
+    'late-ai-review-after-approval' => function() use ( $c ) {
+        // Both at once: held before payment and reviewed in the background.
+        $c::ai( 40 );
+        $o = $c::parcel();
+        ai_async::queue( $o );
+        $c::hold_unpaid( $o );
+        ai_async::run( $o->get_id() );
+        $c::decide( $o, 'approve' );
+        wc_get_order( $o->get_id() )->payment_complete( 'x' );
+        response::hold_paid( wc_get_order( $o->get_id() ), 'Bad card.' );
+        $c::same( 'bad card after both', 'needs-review', $c::status( $o ) );
+
+        // The review runs so late that somebody has already approved.
+        $o = $c::parcel();
+        ai_async::queue( $o );
+        $c::hold_unpaid( $o );
+        $c::decide( $o, 'approve' );
+        ai_async::run( $o->get_id() );
+        wc_get_order( $o->get_id() )->payment_complete( 'x' );
+        $c::same( 'review after approval', 'processing', $c::status( $o ) );
+        $c::same( 'left in the queue', '', (string) wc_get_order( $o->get_id() )->get_meta( '_mshield_ai_queued' ) );
+    },
+    'reserved-again-on-retry' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        response::dispatch( $o, 'hold_authorized', 'First card.' );
+        $c::same( 'asked', 'authorized', $o->get_meta( '_mshield_hold' ) );
+        // Declined, and tried again in a request that starts with nothing set up.
+        $asked = 0;
+        add_filter( 'mshield_ai_authorize_only', $count = function( $done ) use ( &$asked ) { $asked++; return $done; } );
+        response::dispatch( wc_get_order( $o->get_id() ), 'hold_authorized', 'Second card.' );
+        $c::same( 'second card only reserved', 1, $asked );
+        // Reserved and held: nothing left to arrange.
+        wc_get_order( $o->get_id() )->update_status( 'on-hold' );
+        response::dispatch( wc_get_order( $o->get_id() ), 'hold_authorized', 'Again.' );
+        remove_filter( 'mshield_ai_authorize_only', $count );
+        $c::same( 'once it is held', 1, $asked );
+    },
+    // The checkout's own answer is the first thing a card tester reads.
+    'answer-does-not-name-it' => function() use ( $c ) {
+        $ask = function( $route ) {
+            return apply_filters( 'rest_post_dispatch', new WP_REST_Response( [ 'status' => 'needs-review' ] ), rest_get_server(), new WP_REST_Request( 'POST', $route ) )->get_data()['status'];
+        };
+        $c::same( 'block checkout', 'on-hold', $ask( '/wc/store/v1/checkout' ) );
+        $c::same( 'the app', 'needs-review', $ask( '/wc/v3/orders/1' ) );
+    },
+    // Captured in the Stripe dashboard, and nothing has told the order yet.
+    'deny-says-refunded' => function() use ( $c ) {
+        $gateways = &WC()->payment_gateways()->payment_gateways;
+        $was      = $gateways;
+        foreach( [ 'refund' => 'refunded in full', 'payment_intent' => 'nothing to refund' ] as $object => $says ) {
+            $gateways['stripe_cc'] = new class( $object ) {
+                public $id = 'stripe_cc';
+                private $object;
+                public function __construct( $object ) { $this->object = $object; }
+                public function void_charge( $order ) { return (object) [ 'object' => $this->object ]; }
+            };
+            $o = $c::order( 'stripe_cc' );
+            $o->update_meta_data( '_mshield_hold', 'authorized' );
+            $o->update_meta_data( '_payment_intent_id', 'pi_check' );
+            $o->update_status( 'on-hold' );
+            $said = $c::decide( $o, 'block' );
+            $c::same( $object . ' status', 'cancelled', $c::status( $o ) );
+            $c::same( $object . ' says', true, strpos( $said[0], $says ) !== false );
+        }
+        $gateways = $was;
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );
@@ -1660,6 +1779,7 @@ $checks = [
         $f->save();
         $c::same( 'edited', 'Reno', wc_get_order( $o->get_id() )->get_billing_city() );
         $f->delete( false );
+        wp_cache_flush(); // WooCommerce 8.0 goes on reading its old copy
         $c::same( 'trashed', 'trash', $c::status( $o ) );
         $f = wc_get_order( $o->get_id() );
         method_exists( $f, 'untrash' ) ? $f->untrash() : wp_untrash_post( $f->get_id() );

@@ -187,7 +187,8 @@ class ai_async {
         // Rate order, or the merchant switching back to inline mid-flight.
         if( (string) $order->get_meta( '_mshield_ai_queued' ) === '' ) return;
 
-        if( (string) $order->get_meta( '_mshield_ai_rating' ) !== '' ) {
+        // Rated already, or decided by a person, who outranks it.
+        if( (string) $order->get_meta( '_mshield_ai_rating' ) !== '' || (string) $order->get_meta( '_mshield_review' ) !== '' ) {
             self::dequeue( $order );
             return;
         }
