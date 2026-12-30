@@ -1510,6 +1510,26 @@ $checks = [
         $c::emails( 0, 1 );
         $c::same( 'says stop', true, stripos( end( $c::$sent )['subject'] ?? '', 'stop' ) !== false );
     },
+    'captured-in-stripe' => function() use ( $c ) {
+        $o = $c::order( 'stripe_cc' );
+        $o->update_meta_data( '_mshield_hold', 'authorized' );
+        $o->update_meta_data( '_payment_intent_id', 'pi_check' );
+        $o->set_transaction_id( 'ch_check' );
+        $o->update_status( 'on-hold' );
+        $c::same( 'reserved', 'Reserved, not taken', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+        wc_get_order( $o->get_id() )->payment_complete( 'ch_check' );
+        $c::same( 'captured in the dashboard', 'Taken in full', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+
+        // Set to put reserved payments in Processing, which WooCommerce dates as paid.
+        $o = $c::parcel();
+        $o->set_payment_method( 'stripe_cc' );
+        $o->update_meta_data( '_mshield_hold', 'authorized' );
+        $o->update_meta_data( '_payment_intent_id', 'pi_check' );
+        $o->set_transaction_id( 'ch_check' );
+        $o->save();
+        $o->update_status( 'processing' );
+        $c::same( 'reserved, in Processing', 'Reserved, not taken', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );

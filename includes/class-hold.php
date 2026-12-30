@@ -333,8 +333,11 @@ class hold {
         $order->set_date_completed( $stored->get_date_completed() );
 
         // Otherwise the date stays: some gateways record a payment only by
-        // moving the order to Processing.
-        if( $unpaid ) $order->set_date_paid( $stored->get_date_paid() );
+        // moving the order to Processing. Not where the card was only to be
+        // reserved, though: some move those there too.
+        $reserved = (string) $stored->get_meta( '_mshield_hold' ) === 'authorized' && ! isset( self::$paying[ $order->get_id() ] );
+
+        if( $unpaid || $reserved ) $order->set_date_paid( $stored->get_date_paid() );
 
     }
 

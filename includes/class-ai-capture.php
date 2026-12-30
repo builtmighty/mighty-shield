@@ -367,7 +367,7 @@ class ai_capture {
                 //     order (_mshield_hold is 'authorized', not 'paid'), and
                 //   - the gateway has not captured it since, because its capture
                 //     path calls payment_complete(), which takes the order out
-                //     of on-hold.
+                //     of on-hold, or records the paid date on one held here.
                 //
                 // The old test was "has an intent id and is on-hold", which is
                 // equally true of an order that was CHARGED and then held, and
@@ -376,6 +376,7 @@ class ai_capture {
                 // and reported "nothing to refund" while the money went back.
                 return $order->get_meta( '_mshield_hold' ) === 'authorized'
                     && ! empty( $order->get_meta( '_payment_intent_id' ) )
+                    && ! $order->get_date_paid()
                     && $order->has_status( [ 'on-hold', hold::STATUS ] );
 
             case 'ppcp-gateway':
