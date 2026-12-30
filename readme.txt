@@ -210,6 +210,7 @@ Fixes three network checks that had never worked and removes a blocking request 
 * Fixed: a background AI review that held an unpaid order ended its own background job partway through, which left the order in the review queue and stopped other jobs waiting behind it.
 * Fixed: Approve or Block on an order somebody else had already decided is now refused. Approving an order that had just been blocked could take it out of Cancelled.
 * Fixed: clicking Approve twice, or two people deciding at the same moment, could run the decision twice and email the customer twice. One decision is made at a time now.
+* Fixed: Block on a card reserved through the official Stripe plugin released the money but left the order waiting in the queue. Stripe is asked whether the money was released, and the order is cancelled when it was.
 
 = 3.1.0 =
 * Fixed: a real customer who was refused a few times could never check out again. Every refusal counted against their email, phone and address forever, so after three they were marked as having a poor history, which got them refused again. Refusals now fade, losing half their weight every seven days, and retries within the same hour count once. A customer who was only ever refused is back to normal within a few weeks without anybody doing anything. Existing customers are converted on upgrade.

@@ -462,6 +462,29 @@ $checks = [
         $other->close();
     },
 
+    // Stripe's plugin gives no answer to a release, so Stripe is asked.
+    'deny-asks-stripe' => function() use ( $c ) {
+        if( ! class_exists( 'WC_Stripe_API' ) ) return;
+        foreach( [ 'canceled' => 'cancelled', 'requires_capture' => 'needs-review', '' => 'needs-review' ] as $says => $status ) {
+            $o = $c::order( 'stripe' );
+            $o->update_meta_data( '_mshield_hold', 'authorized' );
+            $o->update_meta_data( '_stripe_charge_captured', 'no' );
+            $o->update_meta_data( '_stripe_intent_id', 'pi_check' );
+            $o->update_status( 'needs-review' );
+            $stripe = function( $pre, $args, $url ) use ( $says ) {
+                if( strpos( $url, 'api.stripe.com' ) === false ) return $pre;
+                if( $says === '' ) return new WP_Error( 'down', 'No answer.' );
+                return [ 'headers' => [], 'cookies' => [], 'response' => [ 'code' => 200, 'message' => 'OK' ], 'body' => wp_json_encode( [ 'id' => 'pi_check', 'object' => 'payment_intent', 'status' => $says ] ) ];
+            };
+            add_filter( 'pre_http_request', $stripe, PHP_INT_MAX, 3 );
+            $r = $c::decide( $o, 'block' );
+            remove_filter( 'pre_http_request', $stripe, PHP_INT_MAX );
+            $c::same( "Stripe says '$says', status", $status, $c::status( $o ) );
+            $c::same( "Stripe says '$says', told", [ 'canceled' => 'success', 'requires_capture' => 'warning', '' => 'error' ][ $says ], $r[1] );
+            $c::same( "Stripe says '$says', verdict", $says === 'canceled' ? 'fraud' : '', (string) wc_get_order( $o->get_id() )->get_meta( '_mshield_review' ) );
+        }
+    },
+
     'late-hold' => function() use ( $c ) {
         $o = $c::order();
         $o->payment_complete();

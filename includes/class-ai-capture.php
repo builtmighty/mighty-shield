@@ -484,6 +484,26 @@ class ai_capture {
     const UNCONFIRMED = 'unconfirmed';
 
     /**
+     * Whether Stripe says a reserved payment has been let go.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool    False when it has not, and when Stripe did not say.
+     */
+    private static function stripe_released( $order ) {
+
+        $intent = (string) $order->get_meta( '_stripe_intent_id' );
+
+        if( $intent === '' || ! class_exists( '\WC_Stripe_API' ) ) return false;
+
+        $answer = \WC_Stripe_API::retrieve( 'payment_intents/' . rawurlencode( $intent ) );
+
+        return is_object( $answer ) && ! is_wp_error( $answer ) && ( $answer->status ?? '' ) === 'canceled';
+
+    }
+
+    /**
      * Void / release an authorization without capturing it.
      *
      * Three outcomes, not two. Some gateways report what happened and some do
@@ -539,12 +559,13 @@ class ai_capture {
                     if( ! class_exists( '\WC_Stripe_Order_Handler' ) ) {
                         return new \WP_Error( 'mshield_no_void', __( 'Stripe order handler unavailable.', 'mighty-shield' ) );
                     }
-                    // cancel_payment() refunds the pre-auth internally and
-                    // returns nothing, and the refund id it produces is written
-                    // by the webhook rather than synchronously — so there is
-                    // genuinely nothing to read back at this point.
+                    // cancel_payment() releases the pre-auth and returns
+                    // nothing, and the order only learns of it from a webhook
+                    // that may never come. So Stripe is asked. Asked rather
+                    // than assumed on a second try too, when there is nothing
+                    // left to release.
                     \WC_Stripe_Order_Handler::get_instance()->cancel_payment( $order->get_id() );
-                    return self::UNCONFIRMED;
+                    return self::stripe_released( $order ) ? true : self::UNCONFIRMED;
 
                 case 'woocommerce_payments':
                     // Returns [ status, id, message, http_code ]. Canceled is
