@@ -293,11 +293,64 @@ class ai_capture {
      */
     public static function was_tried( $order ) {
 
-        foreach( array_merge( array_keys( self::UNFINISHED ), [ self::SESSION ] ) as $key ) {
-            if( (string) $order->get_meta( $key ) !== '' ) return true;
+        return self::payments_of( $order ) !== [];
+
+    }
+
+    /**
+     * Every payment that was started for this order.
+     *
+     * A gateway only keeps the last one, and makes a new one when the customer
+     * tries again. The one before can still be open in another tab.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  array   ID => the gateway that made it, SESSION for a Checkout Session, or '' once it is cancelled.
+     */
+    private static function payments_of( $order ) {
+
+        $payments = $order->get_meta( '_mshield_payments' );
+        $payments = \is_array( $payments ) ? $payments : [];
+
+        foreach( self::UNFINISHED + [ self::SESSION => self::SESSION ] as $key => $made_by ) {
+            $id = (string) $order->get_meta( $key );
+            if( $id !== '' ) $payments += [ $id => $made_by ];
         }
 
-        return false;
+        return $payments;
+
+    }
+
+    /**
+     * Keep hold of the payments on an order, before another try replaces them.
+     *
+     * Not done as the order is saved: WooPayments writes its own without that.
+     *
+     * @since   3.2.0
+     *
+     * @param   mixed   $order
+     */
+    public static function remember( $order ) {
+
+        if( $order instanceof \WC_Order ) self::keep_payments( $order, self::payments_of( $order ) );
+
+    }
+
+    /**
+     * Save the list of payments, when there is anything new on it.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   array       $payments   See payments_of().
+     */
+    private static function keep_payments( $order, $payments ) {
+
+        if( $payments === [] || $payments === $order->get_meta( '_mshield_payments' ) ) return;
+
+        $order->update_meta_data( '_mshield_payments', $payments );
+        $order->save_meta_data();
 
     }
 
@@ -319,44 +372,97 @@ class ai_capture {
      */
     public static function close_unfinished( $order, $reserving_with = '' ) {
 
-        $closed = true;
+        $payments = self::payments_of( $order );
+        $settled  = true;
 
-        foreach( self::UNFINISHED as $key => $gateway ) {
+        foreach( $payments as $id => $made_by ) {
 
-            $id = (string) $order->get_meta( $key );
+            if( $made_by === '' ) continue;
 
-            // Not a SetupIntent: that saves a card, and takes nothing.
-            if( strpos( $id, 'pi_' ) !== 0 ) continue;
+            $closed = $made_by === self::SESSION
+                ? self::close_session( $order, $id )
+                : self::close_payment( $order, $id, $made_by, $reserving_with );
 
-            try {
-
-                $payment = self::ask_about( $gateway, $order, $id );
-                $status  = self::status_of( $payment );
-
-                if( \in_array( $status, [ 'canceled', 'gone' ], true ) ) continue;
-
-                $open = \in_array( $status, [ 'requires_payment_method', 'requires_confirmation', 'requires_action' ], true );
-
-                if( $open && $reserving_with !== '' && ( $payment->capture_method ?? '' ) === 'manual' ) continue;
-
-                // The customer has answered their bank, and the same gateway
-                // puts that payment on the order instead of making another.
-                if( $gateway === $reserving_with && \in_array( $status, self::PICKED_UP[ $gateway ], true ) ) continue;
-
-                if( $open && self::status_of( self::ask_about( $gateway, $order, $id, true ) ) === 'canceled' ) continue;
-
-                $why = 'it is ' . ( $status !== '' ? $status : 'not known' );
-
-            } catch( \Throwable $e ) {
-                $why = $e->getMessage();
-            }
-
-            $closed = false;
-            db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'degraded', "Could not cancel an unfinished payment ($id): $why", '', (int) $order->get_id() );
+            if( $closed === true )  $payments[ $id ] = '';
+            if( $closed === false ) $settled = false;
 
         }
 
-        return self::close_session( $order ) && $closed;
+        self::keep_payments( $order, $payments );
+
+        return $settled;
+
+    }
+
+    /**
+     * Cancel one payment, if it is unfinished.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   string      $id
+     * @param   string      $gateway            The one that made it.
+     * @param   string      $reserving_with     See close_unfinished().
+     * @return  bool|null   Null when the gateway is about to pick it up again.
+     */
+    private static function close_payment( $order, $id, $gateway, $reserving_with ) {
+
+        // Not a SetupIntent: that saves a card, and takes nothing.
+        if( strpos( $id, 'pi_' ) !== 0 ) return true;
+
+        try {
+
+            $payment = self::ask_about( $gateway, $order, $id );
+            $status  = self::status_of( $payment );
+
+            if( \in_array( $status, [ 'canceled', 'gone' ], true ) ) return true;
+            if( $status !== '' && self::is_of_another( $payment, $order ) ) return true;
+
+            $open = \in_array( $status, [ 'requires_payment_method', 'requires_confirmation', 'requires_action' ], true );
+
+            // Only the last one: the gateway has forgotten about the others.
+            if( $gateway === $reserving_with && $id === (string) $order->get_meta( array_search( $gateway, self::UNFINISHED, true ) ) ) {
+
+                if( $open && ( $payment->capture_method ?? '' ) === 'manual' ) return null;
+
+                // The customer has answered their bank, and the same gateway
+                // puts that payment on the order instead of making another.
+                if( \in_array( $status, self::PICKED_UP[ $gateway ], true ) ) return null;
+
+            }
+
+            if( $open && self::status_of( self::ask_about( $gateway, $order, $id, true ) ) === 'canceled' ) return true;
+
+            $why = 'it is ' . ( $status !== '' ? $status : 'not known' );
+
+        } catch( \Throwable $e ) {
+            $why = $e->getMessage();
+        }
+
+        db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'degraded', "Could not cancel an unfinished payment ($id): $why", '', (int) $order->get_id() );
+
+        return false;
+
+    }
+
+    /**
+     * Whether a payment was made for a different order, which this one was
+     * copied from.
+     *
+     * @since   3.2.0
+     *
+     * @param   object      $payment
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    private static function is_of_another( $payment, $order ) {
+
+        $data = method_exists( $payment, 'get_metadata' ) ? $payment->get_metadata() : ( $payment->metadata ?? null );
+        $data = \is_array( $data ) ? (object) $data : $data;
+        $for  = (string) ( $data->order_id ?? '' );
+
+        // Some of Stripe's payment methods put the order number there.
+        return $for !== '' && ! \in_array( $for, [ (string) $order->get_id(), (string) $order->get_order_number() ], true );
 
     }
 
@@ -366,13 +472,14 @@ class ai_capture {
      * @since   3.2.0
      *
      * @param   \WC_Order   $order
+     * @param   string      $id
      * @return  bool    False when it may still take the money, or has.
      */
-    private static function close_session( $order ) {
+    private static function close_session( $order, $id ) {
 
-        $id = (string) $order->get_meta( self::SESSION );
+        if( ! class_exists( '\WC_Stripe_API' ) ) return true;
 
-        if( $id === '' || ! class_exists( '\WC_Stripe_API' ) ) return true;
+        $last = $id === (string) $order->get_meta( self::SESSION );
 
         try {
 
@@ -385,12 +492,12 @@ class ai_capture {
 
                 // Off the order first. Stripe tells the store about it, and its
                 // plugin cancels the order it finds.
-                $order->delete_meta_data( self::SESSION );
+                if( $last ) $order->delete_meta_data( self::SESSION );
                 $order->save_meta_data();
 
                 if( self::status_of( \WC_Stripe_API::request( [], $path . '/expire' ) ) === 'expired' ) return true;
 
-                $order->update_meta_data( self::SESSION, $id );
+                if( $last ) $order->update_meta_data( self::SESSION, $id );
                 $order->save_meta_data();
 
             }
@@ -400,7 +507,7 @@ class ai_capture {
         } catch( \Throwable $e ) {
 
             $why = $e->getMessage();
-            $order->update_meta_data( self::SESSION, $id );
+            if( $last ) $order->update_meta_data( self::SESSION, $id );
             $order->save_meta_data();
 
         }

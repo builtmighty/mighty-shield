@@ -1884,32 +1884,34 @@ $checks = [
         $o->save();
         $c::hold_unpaid( $o );
         $c::same( 'plugin switched off, money', 'Check with processor', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
-        $GLOBALS['mshield_check_pay'] = (object) [ 'answer' => null, 'cancelled' => 0, 'refuses' => false ];
+        $GLOBALS['mshield_check_pay'] = (object) [ 'answer' => null, 'cancelled' => 0, 'refuses' => false, 'done' => [] ];
         eval( 'class WC_Stripe_Gateway { public $paymentIntents;
             public static function load() { $me = new self(); $me->paymentIntents = $me; return $me; }
             public function mode( $o ) { return $this; }
-            public function retrieve( $id ) { return $GLOBALS["mshield_check_pay"]->answer; }
-            public function cancel( $id ) { $p = $GLOBALS["mshield_check_pay"]; if( $p->refuses ) return new WP_Error( "no", "no" ); $p->cancelled++; $p->answer = (object) [ "id" => $id, "status" => "canceled" ]; return $p->answer; } }' );
+            public function retrieve( $id ) { $p = $GLOBALS["mshield_check_pay"]; return $p->done[ $id ] ?? $p->answer; }
+            public function cancel( $id ) { $p = $GLOBALS["mshield_check_pay"]; if( $p->refuses ) return new WP_Error( "no", "no" ); $p->cancelled++; return $p->done[ $id ] = (object) [ "id" => $id, "status" => "canceled" ]; } }' );
         // WooPayments, whose payments say nothing about how they are captured.
         if( ! class_exists( 'WCPay\Core\Server\Request\Get_Intention' ) ) eval( 'namespace WCPay\Core\Server\Request;
             class Get_Intention { public static function create( $id ) { return new static(); } public function set_hook_args( $o ) {}
-                public function get_status() { return $GLOBALS["mshield_check_pay"]->answer->status; } public function send() { return $this; } }
-            class Cancel_Intention extends Get_Intention { public function send() { $p = $GLOBALS["mshield_check_pay"]; if( $p->refuses ) throw new \Exception( "no" ); $p->cancelled++; $p->answer = (object) [ "status" => "canceled" ]; return $this; } }' );
+                public function get_status() { $p = $GLOBALS["mshield_check_pay"]; return ( $p->done["pi_check"] ?? $p->answer )->status; } public function get_metadata() { return []; } public function send() { return $this; } }
+            class Cancel_Intention extends Get_Intention { public function send() { $p = $GLOBALS["mshield_check_pay"]; if( $p->refuses ) throw new \Exception( "no" ); $p->cancelled++; $p->done["pi_check"] = (object) [ "status" => "canceled" ]; return $this; } }' );
         $http = function( $pre, $args, $url ) {
             if( strpos( $url, 'api.stripe.com/v1/payment_intents/pi_check' ) === false && strpos( $url, 'api.stripe.com/v1/checkout/sessions/cs_check' ) === false ) return $pre;
-            $p = $GLOBALS['mshield_check_pay'];
+            $p  = $GLOBALS['mshield_check_pay'];
+            $id = preg_replace( '#^.*/((pi|cs)_[a-z_]+).*$#', '$1', $url );
             if( preg_match( '#/(cancel|expire)$#', $url, $m ) ) {
                 if( $p->refuses ) return [ 'headers' => [], 'cookies' => [], 'filename' => null, 'response' => [ 'code' => 400, 'message' => '' ], 'body' => '{"error":{"code":"no","message":"no"}}' ];
                 $p->cancelled++;
-                $p->answer = (object) [ 'id' => 'x', 'status' => $m[1] === 'cancel' ? 'canceled' : 'expired' ];
+                $p->done[ $id ] = (object) [ 'id' => $id, 'status' => $m[1] === 'cancel' ? 'canceled' : 'expired' ];
             }
-            return [ 'headers' => [], 'cookies' => [], 'filename' => null, 'response' => [ 'code' => 200, 'message' => 'OK' ], 'body' => wp_json_encode( $p->answer ) ];
+            return [ 'headers' => [], 'cookies' => [], 'filename' => null, 'response' => [ 'code' => 200, 'message' => 'OK' ], 'body' => wp_json_encode( $p->done[ $id ] ?? $p->answer ) ];
         };
         add_filter( 'pre_http_request', $http, 5, 3 );
         $last = null;
         $try  = function( $meta, $status, $capture, $do, $refuses = false, $method = '' ) use ( $c, &$last ) {
             $p = $GLOBALS['mshield_check_pay'];
             $p->cancelled = 0;
+            $p->done      = [];
             $p->refuses   = $refuses;
             $p->answer    = (object) [ 'id' => 'pi_check', 'status' => $status, 'capture_method' => $capture ];
             $o = $c::order( $method ?: [ '_payment_intent_id' => 'stripe_cc', '_intent_id' => 'woocommerce_payments' ][ $meta ] ?? 'stripe' );
@@ -1962,7 +1964,42 @@ $checks = [
             $c::same( "back from the bank, $status", 0, $try( '_payment_intent_id', $status, $capture, $reserve ) );
             $c::same( "back from the bank, $status, goes on", 'authorized', $last->get_meta( '_mshield_hold' ) );
         }
-        if( class_exists( 'WC_Stripe_API' ) ) $c::same( 'checkout session', 1, $try( '_stripe_checkout_session_id', 'open', '', $hold ) );
+        if( class_exists( 'WC_Stripe_API' ) ) {
+            $c::same( 'checkout session', 1, $try( '_stripe_checkout_session_id', 'open', '', $hold ) );
+            $c::same( 'checkout session, says it never got there', false, stripos( order_panel::money_state( wc_get_order( $last->get_id() ) ), 'never reached' ) !== false );
+        }
+        // Two tries left open: the gateway only keeps the last one.
+        foreach( array_filter( [ '_payment_intent_id' => 'stripe_cc', '_stripe_intent_id' => class_exists( 'WC_Stripe_API' ) ? 'stripe' : '' ] ) as $meta => $method ) {
+            foreach( [ 'unpaid' => [ $hold, 'yes' ], 'reserve' => [ $reserve, '' ] ] as $name => $what ) {
+                $twice = function( $o ) use ( $meta, $what ) {
+                    do_action( 'woocommerce_before_pay_action', $o );
+                    $o->update_meta_data( $meta, 'pi_check_two' );
+                    $o->save();
+                    $what[0]( wc_get_order( $o->get_id() ) );
+                };
+                $c::same( "$meta, two tries left open, $name", 2, $try( $meta, 'requires_action', 'automatic', $twice ) );
+            }
+            // Copied from another order, with everything else on it.
+            $other = function( $o ) use ( $hold ) {
+                $GLOBALS['mshield_check_pay']->answer->metadata = (object) [ 'order_id' => '1' ];
+                $hold( $o );
+            };
+            $c::same( "$meta, another order's payment", 0, $try( $meta, 'requires_action', 'automatic', $other ) );
+            $c::same( "$meta, another order's payment, money", 'Never charged', $money() );
+            $own = function( $o ) use ( $hold ) {
+                $GLOBALS['mshield_check_pay']->answer->metadata = (object) [ 'order_id' => $o->get_order_number() ];
+                $hold( $o );
+            };
+            $c::same( "$meta, its own payment", 1, $try( $meta, 'requires_action', 'automatic', $own ) );
+        }
+        foreach( [ 'woocommerce_checkout_order_processed', 'woocommerce_store_api_checkout_order_processed' ] as $hook ) {
+            $o = $c::order( 'stripe' );
+            $o->update_meta_data( '_stripe_intent_id', 'pi_check' );
+            $o->save();
+            $c::options( [ 'mshield_enforcement_mode' => 'observe' ] );
+            $hook === 'woocommerce_checkout_order_processed' ? do_action( $hook, $o->get_id(), [], $o ) : do_action( $hook, $o );
+            $c::same( $hook, [ 'pi_check' ], array_keys( (array) wc_get_order( $o->get_id() )->get_meta( '_mshield_payments' ) ) );
+        }
         remove_filter( 'pre_http_request', $http, 5 );
     },
     'switched-at-checkout' => function() use ( $c ) {

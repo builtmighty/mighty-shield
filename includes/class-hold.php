@@ -139,6 +139,10 @@ class hold {
 
         add_filter( 'rest_post_dispatch', [ __CLASS__, 'hide_from_shopper' ], 10, 3 );
 
+        // Before anything else looks at another try, or pays for it.
+        add_action( 'woocommerce_checkout_order_processed', [ __CLASS__, 'another_try' ], 1, 3 );
+        add_action( 'woocommerce_store_api_checkout_order_processed', [ __CLASS__, 'another_try' ], 1 );
+
         // Every way a customer can pay for an order that already exists.
         add_action( 'woocommerce_before_pay_action', [ __CLASS__, 'pay_form' ] );
         add_action( 'woocommerce_rest_checkout_process_payment_with_context', [ __CLASS__, 'pay_block' ], PHP_INT_MIN, 2 );
@@ -382,6 +386,21 @@ class hold {
     }
 
     /**
+     * A checkout is about to pay for an order. Perhaps not for the first time.
+     *
+     * @since   3.2.0
+     *
+     * @param   int|\WC_Order   $id     The order itself on the block checkout.
+     * @param   array           $posted
+     * @param   \WC_Order|null  $order
+     */
+    public static function another_try( $id, $posted = [], $order = null ) {
+
+        ai_capture::remember( $order ?? $id );
+
+    }
+
+    /**
      * A customer pays from WooCommerce's pay page.
      *
      * @since   3.2.0
@@ -389,6 +408,8 @@ class hold {
      * @param   \WC_Order   $order
      */
     public static function pay_form( $order ) {
+
+        ai_capture::remember( $order );
 
         // phpcs:disable WordPress.Security.NonceVerification.Missing -- WooCommerce has checked its own nonce before this hook
 
@@ -415,6 +436,8 @@ class hold {
      */
     public static function pay_block( $context, &$result ) {
 
+        ai_capture::remember( $context->order );
+
         if( ! self::cannot_reserve( $context->order, (string) $context->payment_method, (array) $context->payment_data ) ) return;
 
         remove_all_actions( 'woocommerce_rest_checkout_process_payment_with_context' );
@@ -436,6 +459,8 @@ class hold {
     public static function pay_stripe_cc( $result, $order, $gateway ) {
 
         if( $result !== null || ! $order instanceof \WC_Order ) return $result;
+
+        ai_capture::remember( $order );
 
         $stored = wc_get_order( $order->get_id() );
         if( ! $stored instanceof \WC_Order || ! ai_capture::to_reserve( $stored ) ) return $result;
