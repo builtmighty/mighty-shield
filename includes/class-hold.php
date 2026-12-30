@@ -348,18 +348,36 @@ class hold {
      * can be another one than at checkout: the customer's first card was
      * declined, and they chose something else.
      *
+     * Not while MightyShield is off or only observing. It stops no payment then.
+     *
      * @since   3.2.0
      *
-     * @param   mixed   $order
-     * @param   string  $gateway
+     * @param   mixed       $order
+     * @param   string      $gateway
+     * @param   array|null  $sent       See ai_capture::force_auth_only().
      * @return  bool
      */
-    private static function cannot_reserve( $order, $gateway ) {
+    public static function cannot_reserve( $order, $gateway, $sent = null ) {
+
+        if( ! self::stops_payments() ) return false;
 
         // Read again: the gateway may have loaded its copy before the rating.
         $order = $order instanceof \WC_Order ? wc_get_order( $order->get_id() ) : null;
 
-        return $order instanceof \WC_Order && ai_capture::to_reserve( $order ) && ! ai_capture::force_auth_only( $order, $gateway );
+        return $order instanceof \WC_Order && ai_capture::to_reserve( $order ) && ! ai_capture::force_auth_only( $order, $gateway, $sent );
+
+    }
+
+    /**
+     * Whether MightyShield is to act on orders at all.
+     *
+     * @since   3.2.0
+     *
+     * @return  bool
+     */
+    private static function stops_payments() {
+
+        return settings::get( 'mshield_enabled' ) === 'yes' && response::is_enforcing();
 
     }
 
@@ -372,10 +390,18 @@ class hold {
      */
     public static function pay_form( $order ) {
 
-        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce has checked its own nonce before this hook
+        // phpcs:disable WordPress.Security.NonceVerification.Missing -- WooCommerce has checked its own nonce before this hook
+
+        // WooCommerce refuses both of these itself, right after this.
+        if( ! empty( $_POST['terms-field'] ) && empty( $_POST['terms'] ) ) return;
+
         $gateway = isset( $_POST['payment_method'] ) && is_string( $_POST['payment_method'] ) ? wc_clean( wp_unslash( $_POST['payment_method'] ) ) : '';
 
-        if( $gateway !== '' && self::cannot_reserve( $order, $gateway ) ) response::detain_classic( $order );
+        // phpcs:enable
+
+        if( ! isset( WC()->payment_gateways()->get_available_payment_gateways()[ $gateway ] ) ) return;
+
+        if( self::cannot_reserve( $order, $gateway ) ) response::detain_classic( $order );
 
     }
 
@@ -389,7 +415,7 @@ class hold {
      */
     public static function pay_block( $context, &$result ) {
 
-        if( ! self::cannot_reserve( $context->order, (string) $context->payment_method ) ) return;
+        if( ! self::cannot_reserve( $context->order, (string) $context->payment_method, (array) $context->payment_data ) ) return;
 
         remove_all_actions( 'woocommerce_rest_checkout_process_payment_with_context' );
         response::store_api_payment_result( $context, $result );
@@ -411,10 +437,21 @@ class hold {
 
         if( $result !== null || ! $order instanceof \WC_Order ) return $result;
 
-        if( self::cannot_reserve( $order, (string) $gateway->id ) ) return [ 'result' => 'success', 'redirect' => response::detain_here( $order ) ];
-
         $stored = wc_get_order( $order->get_id() );
-        if( $stored instanceof \WC_Order && ai_capture::to_reserve( $stored ) ) ai_capture::close_prompt( $stored, true );
+        if( ! $stored instanceof \WC_Order || ! ai_capture::to_reserve( $stored ) ) return $result;
+
+        // Staff taking the payment for a customer. Reserved or held, it would
+        // read to them as paid.
+        if( self::stops_payments() && current_user_can( 'edit_shop_orders' ) && (int) $stored->get_customer_id() !== get_current_user_id() ) {
+            return new \WP_Error( 'mshield_needs_decision', __( 'MightyShield is waiting for a decision on this order, so no payment was taken. Mark the order as clean first, then take the payment.', 'mighty-shield' ) );
+        }
+
+        $stop = self::cannot_reserve( $stored, (string) $gateway->id );
+
+        // Either way, one that was made to charge must not be picked up again.
+        if( ! $stop ) $stop = ! ai_capture::close_unfinished( $stored, true ) && self::stops_payments();
+
+        if( $stop ) return [ 'result' => 'success', 'redirect' => response::detain_here( $order ) ];
 
         return $result;
 

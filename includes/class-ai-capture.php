@@ -42,6 +42,24 @@ class ai_capture {
     ];
 
     /**
+     * Where each gateway keeps the ID of a payment it has started.
+     *
+     * @since   3.2.0
+     */
+    const UNFINISHED = [
+        '_payment_intent_id' => 'stripe_cc',
+        '_stripe_intent_id'  => 'stripe',
+        '_intent_id'         => 'woocommerce_payments',
+    ];
+
+    /**
+     * Where Stripe's own plugin keeps the ID of an Adaptive Pricing payment.
+     *
+     * @since   3.2.0
+     */
+    const SESSION = '_stripe_checkout_session_id';
+
+    /**
      * Gateways with their own per-order authorize-only filter.
      *
      * @since   1.8.0
@@ -119,6 +137,9 @@ class ai_capture {
     /**
      * Ask every gateway that can to reserve the orders that are to be reserved.
      *
+     * Last on every filter. A store with a capture rule of its own would
+     * otherwise have the money taken on an order that says it was not.
+     *
      * @since   3.2.0
      */
     public static function init() {
@@ -126,10 +147,10 @@ class ai_capture {
         // Payment Plugins for Stripe.
         add_filter( 'wc_stripe_payment_intent_args', function( $args, $order = null ) {
             // Left out while a 3-D Secure prompt is open, when Stripe does not
-            // take a change to it. close_prompt() has seen to that one.
+            // take a change to it. close_unfinished() has seen to that one.
             if( isset( $args['capture_method'] ) && self::is_target( $order ) ) $args['capture_method'] = 'manual';
             return $args;
-        }, 10, 2 );
+        }, PHP_INT_MAX, 2 );
 
         // Stripe 11 runs this same filter for SetupIntents (a card saved for a
         // free trial or a zero-total order), with a fourth argument saying so.
@@ -148,14 +169,14 @@ class ai_capture {
                 $request['capture_method'] = 'manual';
             }
             return $request;
-        }, 10, 4 );
+        }, PHP_INT_MAX, 4 );
 
         add_filter( 'wcpay_create_and_confirm_intent_request', function( $request, $payment_information = null ) {
             if( ! is_object( $request ) || ! method_exists( $request, 'set_capture_method' ) ) return $request;
             if( ! is_object( $payment_information ) || ! method_exists( $payment_information, 'get_order' ) ) return $request;
             if( self::is_target( $payment_information->get_order() ) ) $request->set_capture_method( true );
             return $request;
-        }, 10, 2 );
+        }, PHP_INT_MAX, 2 );
 
         // Both are required: the API call branches on the CHARGE filter, while
         // the AUTHORIZATION filter is what makes the SkyVerge framework record
@@ -164,10 +185,10 @@ class ai_capture {
         foreach( self::SKYVERGE as $gateway ) {
             add_filter( 'wc_' . $gateway . '_perform_credit_card_charge', function( $perform, $order = null ) {
                 return self::is_target( $order ) ? false : $perform;
-            }, 10, 2 );
+            }, PHP_INT_MAX, 2 );
             add_filter( 'wc_' . $gateway . '_perform_credit_card_authorization', function( $perform, $order = null ) {
                 return self::is_target( $order ) ? true : $perform;
-            }, 10, 2 );
+            }, PHP_INT_MAX, 2 );
         }
 
     }
@@ -182,9 +203,10 @@ class ai_capture {
      *
      * @param   \WC_Order   $order
      * @param   string      $gateway    When it is not the one on the order yet.
+     * @param   array|null  $sent       What the checkout sent for the gateway, when that is not $_POST.
      * @return  bool
      */
-    public static function force_auth_only( $order, $gateway = '' ) {
+    public static function force_auth_only( $order, $gateway = '', $sent = null ) {
 
         if( $gateway === '' ) $gateway = $order->get_payment_method();
 
@@ -193,6 +215,16 @@ class ai_capture {
         // Site-specific integrations win, so an unsupported gateway can be
         // handled without changing plugin code.
         if( apply_filters( 'mshield_ai_authorize_only', false, $order, $gateway ) === true ) return true;
+
+        // Stripe's Adaptive Pricing pays through a Checkout Session that was
+        // made before the order, and that can only charge. A saved card does
+        // not use it, even when the form still carries one.
+        if( $gateway === 'stripe' ) {
+            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- only looked at, and WooCommerce has checked its own nonce
+            $sent  = $sent ?? $_POST;
+            $token = $sent['wc-stripe-payment-token'] ?? '';
+            if( ! empty( $sent['wc_stripe_checkout_session_id'] ) && \in_array( $token, [ '', 'new' ], true ) ) return false;
+        }
 
         return self::supports_auth_only( $gateway );
 
@@ -239,40 +271,188 @@ class ai_capture {
     }
 
     /**
-     * Cancel a payment of Payment Plugins for Stripe that is still waiting for
-     * the customer to answer their bank.
-     *
-     * That plugin picks an unfinished payment up again, and one that is waiting
-     * cannot be changed from charging to reserving. Left open in another tab,
-     * it could also be finished after the order was held.
+     * Whether a payment was started for this order, by a gateway that can leave
+     * one unfinished.
      *
      * @since   3.2.0
      *
      * @param   \WC_Order   $order
-     * @param   bool        $keep_reserving     Leave one that will only reserve.
+     * @return  bool
      */
-    public static function close_prompt( $order, $keep_reserving = false ) {
+    public static function was_tried( $order ) {
 
-        $id = (string) $order->get_meta( '_payment_intent_id' );
+        foreach( array_merge( array_keys( self::UNFINISHED ), [ self::SESSION ] ) as $key ) {
+            if( (string) $order->get_meta( $key ) !== '' ) return true;
+        }
 
-        if( $id === '' || ! class_exists( '\WC_Stripe_Gateway' ) || ! method_exists( '\WC_Stripe_Gateway', 'load' ) ) return;
+        return false;
+
+    }
+
+    /**
+     * Cancel the payments an earlier try left unfinished.
+     *
+     * One that is open in another tab, or waiting for the customer's bank,
+     * could still be finished after the order was held. And one that was made
+     * to charge cannot always be changed to reserve.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   bool        $keep_reserving     Leave one that will only reserve, for another try.
+     * @return  bool    False when one of them may still take the money, or has.
+     */
+    public static function close_unfinished( $order, $keep_reserving = false ) {
+
+        $closed = true;
+
+        foreach( self::UNFINISHED as $key => $gateway ) {
+
+            $id = (string) $order->get_meta( $key );
+
+            // Not a SetupIntent: that saves a card, and takes nothing.
+            if( strpos( $id, 'pi_' ) !== 0 ) continue;
+
+            try {
+
+                $payment = self::ask_about( $gateway, $order, $id );
+                $status  = self::status_of( $payment );
+
+                if( \in_array( $status, [ 'canceled', 'gone' ], true ) ) continue;
+
+                $open = \in_array( $status, [ 'requires_payment_method', 'requires_confirmation', 'requires_action' ], true );
+
+                if( $keep_reserving ) {
+                    if( $open && ( $payment->capture_method ?? '' ) === 'manual' ) continue;
+                    // The customer has answered their bank, and this is that
+                    // plugin coming back to put the payment on the order.
+                    if( ! $open && $gateway === 'stripe_cc' ) continue;
+                }
+
+                // A reservation is given back as well: the customer pays again
+                // if the order is approved.
+                if( $open || ( ! $keep_reserving && $status === 'requires_capture' ) ) {
+                    if( self::status_of( self::ask_about( $gateway, $order, $id, true ) ) === 'canceled' ) continue;
+                }
+
+                $why = 'it is ' . ( $status !== '' ? $status : 'not known' );
+
+            } catch( \Throwable $e ) {
+                $why = $e->getMessage();
+            }
+
+            $closed = false;
+            db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'degraded', "Could not cancel an unfinished payment ($id): $why", '', (int) $order->get_id() );
+
+        }
+
+        return self::close_session( $order ) && $closed;
+
+    }
+
+    /**
+     * Expire the Checkout Session that Stripe's Adaptive Pricing left open.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool    False when it may still take the money, or has.
+     */
+    private static function close_session( $order ) {
+
+        $id = (string) $order->get_meta( self::SESSION );
+
+        if( $id === '' || ! class_exists( '\WC_Stripe_API' ) ) return true;
 
         try {
 
-            $payments = \WC_Stripe_Gateway::load()->mode( $order )->paymentIntents;
-            $payment  = $payments->retrieve( $id );
+            $path   = 'checkout/sessions/' . rawurlencode( $id );
+            $status = self::status_of( \WC_Stripe_API::retrieve( $path ) );
 
-            if( is_wp_error( $payment ) || ( $payment->status ?? '' ) !== 'requires_action' ) return;
-            if( $keep_reserving && ( $payment->capture_method ?? '' ) === 'manual' ) return;
+            if( \in_array( $status, [ 'expired', 'gone' ], true ) ) return true;
 
-            $payments->cancel( $id );
+            if( $status === 'open' ) {
+
+                // Off the order first. Stripe tells the store about it, and its
+                // plugin cancels the order it finds.
+                $order->delete_meta_data( self::SESSION );
+                $order->save_meta_data();
+
+                if( self::status_of( \WC_Stripe_API::request( [], $path . '/expire' ) ) === 'expired' ) return true;
+
+                $order->update_meta_data( self::SESSION, $id );
+                $order->save_meta_data();
+
+            }
+
+            $why = 'it is ' . ( $status !== '' ? $status : 'not known' );
 
         } catch( \Throwable $e ) {
 
-            // The order is held either way, and says so if the money is taken.
-            db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'degraded', 'Could not cancel an unfinished Stripe payment: ' . $e->getMessage(), '', (int) $order->get_id() );
+            $why = $e->getMessage();
+            $order->update_meta_data( self::SESSION, $id );
+            $order->save_meta_data();
 
         }
+
+        db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'degraded', "Could not close an unfinished checkout session ($id): $why", '', (int) $order->get_id() );
+
+        return false;
+
+    }
+
+    /**
+     * Read a payment from the gateway that made it, or cancel it.
+     *
+     * @since   3.2.0
+     *
+     * @param   string      $gateway
+     * @param   \WC_Order   $order
+     * @param   string      $id
+     * @param   bool        $cancel
+     * @return  mixed       Null when that gateway is not active.
+     */
+    private static function ask_about( $gateway, $order, $id, $cancel = false ) {
+
+        switch( $gateway ) {
+
+            case 'stripe_cc':
+                if( ! class_exists( '\WC_Stripe_Gateway' ) || ! method_exists( '\WC_Stripe_Gateway', 'load' ) ) return null;
+                $payments = \WC_Stripe_Gateway::load()->mode( $order )->paymentIntents;
+                return $cancel ? $payments->cancel( $id ) : $payments->retrieve( $id );
+
+            case 'stripe':
+                if( ! class_exists( '\WC_Stripe_API' ) ) return null;
+                $path = 'payment_intents/' . rawurlencode( $id );
+                return $cancel ? \WC_Stripe_API::request( [], $path . '/cancel' ) : \WC_Stripe_API::retrieve( $path );
+
+            case 'woocommerce_payments':
+                if( ! class_exists( '\WCPay\Core\Server\Request\Get_Intention' ) ) return null;
+                $request = $cancel ? \WCPay\Core\Server\Request\Cancel_Intention::create( $id ) : \WCPay\Core\Server\Request\Get_Intention::create( $id );
+                $request->set_hook_args( $order );
+                return $request->send();
+
+        }
+
+        return null;
+
+    }
+
+    /**
+     * What a gateway said about a payment, in Stripe's words.
+     *
+     * @since   3.2.0
+     *
+     * @param   mixed   $answer
+     * @return  string  'gone' when Stripe has no such payment. '' when it did not say.
+     */
+    private static function status_of( $answer ) {
+
+        if( is_wp_error( $answer ) ) return $answer->get_error_code() === 'resource_missing' ? 'gone' : '';
+        if( ! is_object( $answer ) ) return '';
+        if( ! empty( $answer->error ) ) return ( $answer->error->code ?? '' ) === 'resource_missing' ? 'gone' : '';
+
+        return (string) ( method_exists( $answer, 'get_status' ) ? $answer->get_status() : ( $answer->status ?? '' ) );
 
     }
 

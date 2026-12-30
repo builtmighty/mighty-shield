@@ -720,7 +720,9 @@ class order_panel {
         }
 
         if( self::never_charged( $order ) ) {
-            return __( 'Nothing was charged. The order never reached the payment processor.', 'mighty-shield' );
+            return ai_capture::was_tried( $order )
+                ? __( 'Nothing was charged. An earlier try at paying did not go through.', 'mighty-shield' )
+                : __( 'Nothing was charged. The order never reached the payment processor.', 'mighty-shield' );
         }
 
         if( ai_capture::is_authorized( $order ) ) {
@@ -990,7 +992,8 @@ class order_panel {
 
     /**
      * Whether the processor has heard of this order, but nothing here says how
-     * that ended: a bank debit still clearing, or a gateway we cannot read.
+     * that ended: a bank debit still clearing, a gateway we cannot read, or an
+     * earlier try that could not be cancelled.
      *
      * @since   3.2.0
      *
@@ -999,7 +1002,7 @@ class order_panel {
      */
     private static function is_unsure( $order ) {
 
-        return ! self::has_money( $order ) && (string) $order->get_transaction_id() !== '';
+        return ! self::has_money( $order ) && ( (string) $order->get_transaction_id() !== '' || $order->get_meta( '_mshield_unsettled' ) === 'yes' );
 
     }
 

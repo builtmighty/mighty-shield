@@ -41,6 +41,7 @@ use MightyShield\Includes\risk_levels;
 use MightyShield\Includes\response;
 use MightyShield\Includes\review_email;
 use MightyShield\Includes\actions;
+use MightyShield\Includes\hold;
 use MightyShield\Includes\rescore;
 use MightyShield\Includes\backfill;
 
@@ -618,6 +619,11 @@ class risk_recorder {
         // report disagreed with the order in front of it.
         if( $enforcing && ! $exempt && $resolved === actions::REJECT ) $resolved = actions::HOLD_UNPAID;
 
+        // An earlier try at this order said to reserve the money, and the
+        // customer came back with a method that can only take it. However well
+        // this try rates, that one was not decided yet.
+        if( $enforcing && ! $exempt && hold::cannot_reserve( $order, (string) $order->get_payment_method() ) ) $resolved = actions::HOLD_UNPAID;
+
         // A second attempt on the same order -- WooCommerce reuses a pending
         // order when the shopper retries -- would replace the first attempt's
         // rating outright. Keep it on the order first.
@@ -684,7 +690,8 @@ class risk_recorder {
         //
         // Except an order about to be held, which has an email of its own that
         // says more. Two about one order is how both get ignored.
-        $will_hold = $enforcing && ! $exempt && review_email::covers( $resolved );
+        $will_hold = $enforcing && ! $exempt && review_email::covers( $resolved )
+            && ( $resolved === actions::HOLD_UNPAID || ! response::approval_stands( $order ) );
 
         if( ! $will_hold ) response::maybe_alert( $order, $verdict );
 

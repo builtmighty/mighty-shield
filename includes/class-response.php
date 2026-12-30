@@ -642,10 +642,17 @@ class response {
      */
     private static function mark_detained( $order, $reason ) {
 
-        // Another try at an order whose first card did reach the processor.
-        $note = (string) $order->get_meta( '_mshield_hold' ) === 'authorized' || (string) $order->get_meta( '_payment_intent_id' ) !== ''
-            ? __( 'MightyShield: held for review before payment. The customer tried to pay again, and that payment was stopped before it reached the payment processor.', 'mighty-shield' )
-            : __( 'MightyShield: held for review before payment. No charge has been attempted and the payment processor was never contacted.', 'mighty-shield' );
+        // One from an earlier try must not go through now.
+        $tried  = ai_capture::was_tried( $order ) || (string) $order->get_meta( '_mshield_hold' ) === 'authorized';
+        $closed = ai_capture::close_unfinished( $order );
+
+        if( ! $closed ) {
+            $note = __( 'MightyShield: held for review before payment. An earlier payment for this order may have gone through, and could not be cancelled. Check with your payment processor before you decide.', 'mighty-shield' );
+        } elseif( $tried ) {
+            $note = __( 'MightyShield: held for review before payment. This payment was stopped before it reached the payment processor, and nothing is left of any earlier one.', 'mighty-shield' );
+        } else {
+            $note = __( 'MightyShield: held for review before payment. No charge has been attempted and the payment processor was never contacted.', 'mighty-shield' );
+        }
 
         if( $reason !== '' ) {
             $note .= ' ' . $reason;
@@ -653,9 +660,9 @@ class response {
 
         $order->update_meta_data( '_mshield_detained', 'yes' );
         $order->update_meta_data( '_mshield_flagged', 'detained' );
-        // From an earlier try whose card was declined, or detain_store_api(). One
-        // that is still waiting for the customer's bank must not go through now.
-        ai_capture::close_prompt( $order );
+        // For the screens staff decide on, which must not call it unpaid.
+        $order->update_meta_data( '_mshield_unsettled', $closed ? '' : 'yes' );
+        // From an earlier try whose card was declined, or detain_store_api().
         $order->delete_meta_data( '_mshield_hold' );
         $order->add_order_note( $note );
 
@@ -906,14 +913,19 @@ class response {
 
         if( ! is_a( $order, 'WC_Order' ) ) return false;
 
-        $applied = ai_capture::force_auth_only( $order );
+        self::ask_again( $order );
+        if( self::approval_stands( $order ) ) return self::note_approval( $order );
+
+        // One that was made to charge must not be picked up again, or finished
+        // in another tab. If it cannot be stopped, nor can this be reserved.
+        $applied = ai_capture::force_auth_only( $order ) && ( hold::is_placed( $order ) || ai_capture::close_unfinished( $order, true ) );
 
         $order->update_meta_data( '_mshield_hold', $applied ? 'authorized' : 'unavailable' );
         $order->update_meta_data( '_mshield_flagged', 'risk_hold' );
         $order->add_order_note( 'MightyShield: ' . (
             $applied
-                ? __( 'Held for review. The card was authorized but not charged. Approving captures the payment; refusing voids it with nothing to refund.', 'mighty-shield' )
-                : __( 'Held for review. This payment method cannot authorize without charging, so it was handled as a hold before payment instead.', 'mighty-shield' )
+                ? __( 'Held for review. The payment method was asked to reserve the money, not take it. Approving takes it; refusing releases it.', 'mighty-shield' )
+                : __( 'Held for review. This payment could not be reserved without charging, so it was handled as a hold before payment instead.', 'mighty-shield' )
         ) . ( $reason !== '' ? ' ' . $reason : '' ) );
         $order->save();
 
@@ -949,11 +961,56 @@ class response {
      */
     private static function ask_again( $order ) {
 
-        if( ! self::is_deciding()
+        if( self::reopens( $order ) ) $order->update_meta_data( '_mshield_review', '' );
+
+    }
+
+    /**
+     * Whether ask_again() would clear this order's approval.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    private static function reopens( $order ) {
+
+        return ! self::is_deciding()
             && (string) $order->get_meta( '_mshield_detained' ) === 'released'
-            && (string) $order->get_meta( '_mshield_hold' ) === '' ) {
-            $order->update_meta_data( '_mshield_review', '' );
-        }
+            && (string) $order->get_meta( '_mshield_hold' ) === '';
+
+    }
+
+    /**
+     * Whether somebody has let this order go, and a new hold would do nothing.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    public static function approval_stands( $order ) {
+
+        if( (string) $order->get_meta( '_mshield_ai_decision' ) !== '' ) return true;
+
+        return ! \in_array( (string) $order->get_meta( '_mshield_review' ), [ '', 'fraud' ], true ) && ! self::reopens( $order );
+
+    }
+
+    /**
+     * Say why an order that would be held is not.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool    Always true: there is nothing left to arrange.
+     */
+    private static function note_approval( $order ) {
+
+        $order->add_order_note( 'MightyShield: ' . __( 'This rating would hold the order, but somebody has already approved it. It goes ahead and is paid as usual.', 'mighty-shield' ) );
+        $order->save();
+
+        return true;
 
     }
 
@@ -976,6 +1033,8 @@ class response {
         if( ! is_a( $order, 'WC_Order' ) ) return false;
 
         self::ask_again( $order );
+        if( self::approval_stands( $order ) ) return self::note_approval( $order );
+
         $order->update_meta_data( '_mshield_hold', 'paid' );
         $order->update_meta_data( '_mshield_flagged', 'risk_hold' );
         // Nothing about the money: a card has not been charged yet when this is

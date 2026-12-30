@@ -1789,11 +1789,20 @@ $checks = [
     },
     // Reserved and declined on the first try, stopped before payment on the second.
     'declined-then-stopped' => function() use ( $c ) {
-        $o = $c::order( 'stripe_cc' );
+        // Stripe has to be there to say that the card was declined.
+        if( ! class_exists( 'WC_Stripe_API' ) ) return;
+        $http = function( $pre, $args, $url ) {
+            if( strpos( $url, 'payment_intents/pi_check' ) === false ) return $pre;
+            $status = substr( $url, -7 ) === '/cancel' ? 'canceled' : 'requires_payment_method';
+            return [ 'headers' => [], 'cookies' => [], 'filename' => null, 'response' => [ 'code' => 200, 'message' => 'OK' ], 'body' => '{"id":"pi_check","status":"' . $status . '"}' ];
+        };
+        add_filter( 'pre_http_request', $http, 5, 3 );
+        $o = $c::order( 'stripe' );
         $o->update_meta_data( '_mshield_hold', 'authorized' );
-        $o->update_meta_data( '_payment_intent_id', 'pi_check' );
+        $o->update_meta_data( '_stripe_intent_id', 'pi_check' );
         $o->save();
         $c::hold_unpaid( $o );
+        remove_filter( 'pre_http_request', $http, 5 );
         $c::same( 'money', 'Never charged', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
         $c::decide( $o, 'approve' );
         $c::same( 'approved', 'pending', $c::status( $o ) );
@@ -1859,37 +1868,164 @@ $checks = [
             add_action( $hook, function() use ( &$paid ) { $paid++; }, 5 );
             $o      = $due();
             $result = new class { public function set_redirect_url( $u ) {} public function set_status( $s ) {} };
-            do_action_ref_array( $hook, [ (object) [ 'order' => $o, 'payment_method' => $method ], &$result ] );
+            do_action_ref_array( $hook, [ (object) [ 'order' => $o, 'payment_method' => $method, 'payment_data' => [] ], &$result ] );
             if( $kept ) $wp_filter[ $hook ] = $kept; else unset( $wp_filter[ $hook ] );
             $c::same( "block pay route, $method", $status, $c::status( $o ) );
             $c::same( "block pay route, gateway asked, $method", $status === 'pending' ? 1 : 0, $paid );
         }
     },
     'open-prompt-is-closed' => function() use ( $c ) {
+        // Whichever Stripe plugin is missing here is stood in for. The one that
+        // is here is answered over HTTP.
         if( class_exists( 'WC_Stripe_Gateway' ) ) return;
-        eval( 'class WC_Stripe_Gateway { public static $intent; public static $cancelled = []; public $paymentIntents;
+        // Its plugin is switched off, so nobody can say how the payment ended.
+        $o = $c::order( 'stripe_cc' );
+        $o->update_meta_data( '_payment_intent_id', 'pi_check' );
+        $o->save();
+        $c::hold_unpaid( $o );
+        $c::same( 'plugin switched off, money', 'Check with processor', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+        $GLOBALS['mshield_check_pay'] = (object) [ 'answer' => null, 'cancelled' => 0, 'refuses' => false ];
+        eval( 'class WC_Stripe_Gateway { public $paymentIntents;
             public static function load() { $me = new self(); $me->paymentIntents = $me; return $me; }
             public function mode( $o ) { return $this; }
-            public function retrieve( $id ) { return self::$intent; }
-            public function cancel( $id ) { self::$cancelled[] = $id; return self::$intent; } }' );
-        $try = function( $status, $capture, $do ) use ( $c ) {
-            WC_Stripe_Gateway::$cancelled = [];
-            WC_Stripe_Gateway::$intent    = (object) [ 'id' => 'pi_check', 'status' => $status, 'capture_method' => $capture ];
-            $o = $c::order( 'stripe_cc' );
-            $o->update_meta_data( '_payment_intent_id', 'pi_check' );
-            $o->update_meta_data( '_mshield_hold', 'authorized' );
+            public function retrieve( $id ) { return $GLOBALS["mshield_check_pay"]->answer; }
+            public function cancel( $id ) { $p = $GLOBALS["mshield_check_pay"]; if( $p->refuses ) return new WP_Error( "no", "no" ); $p->cancelled++; $p->answer = (object) [ "id" => $id, "status" => "canceled" ]; return $p->answer; } }' );
+        $http = function( $pre, $args, $url ) {
+            if( strpos( $url, 'api.stripe.com/v1/payment_intents/pi_check' ) === false && strpos( $url, 'api.stripe.com/v1/checkout/sessions/cs_check' ) === false ) return $pre;
+            $p = $GLOBALS['mshield_check_pay'];
+            if( preg_match( '#/(cancel|expire)$#', $url, $m ) ) {
+                if( $p->refuses ) return [ 'headers' => [], 'cookies' => [], 'filename' => null, 'response' => [ 'code' => 400, 'message' => '' ], 'body' => '{"error":{"code":"no","message":"no"}}' ];
+                $p->cancelled++;
+                $p->answer = (object) [ 'id' => 'x', 'status' => $m[1] === 'cancel' ? 'canceled' : 'expired' ];
+            }
+            return [ 'headers' => [], 'cookies' => [], 'filename' => null, 'response' => [ 'code' => 200, 'message' => 'OK' ], 'body' => wp_json_encode( $p->answer ) ];
+        };
+        add_filter( 'pre_http_request', $http, 5, 3 );
+        $last = null;
+        $try  = function( $meta, $status, $capture, $do, $refuses = false ) use ( $c, &$last ) {
+            $p = $GLOBALS['mshield_check_pay'];
+            $p->cancelled = 0;
+            $p->refuses   = $refuses;
+            $p->answer    = (object) [ 'id' => 'pi_check', 'status' => $status, 'capture_method' => $capture ];
+            $o = $c::order( $meta === '_payment_intent_id' ? 'stripe_cc' : 'stripe' );
+            $o->update_meta_data( $meta, $meta === '_stripe_checkout_session_id' ? 'cs_check' : 'pi_check' );
             $o->save();
             $do( $o );
-            return count( WC_Stripe_Gateway::$cancelled );
+            $last = $o;
+            return $p->cancelled;
         };
-        $pay  = function( $o ) { apply_filters( 'wc_stripe_process_payment_result', null, $o, (object) [ 'id' => 'stripe_cc' ] ); };
-        $hold = function( $o ) use ( $c ) { $c::hold_unpaid( $o ); };
-        $c::same( 'to be reserved, prompt would charge', 1, $try( 'requires_action', 'automatic', $pay ) );
-        $c::same( 'to be reserved, prompt reserves', 0, $try( 'requires_action', 'manual', $pay ) );
-        $c::same( 'to be reserved, declined', 0, $try( 'requires_payment_method', 'automatic', $pay ) );
-        $c::same( 'held before payment, prompt reserves', 1, $try( 'requires_action', 'manual', $hold ) );
-        $c::same( 'held before payment, prompt would charge', 1, $try( 'requires_action', 'automatic', $hold ) );
-        $c::same( 'held before payment, declined', 0, $try( 'requires_payment_method', 'manual', $hold ) );
+        $reserve = function( $o ) { response::hold_authorized( $o, 'Check.' ); };
+        $hold    = function( $o ) use ( $c ) { $c::hold_unpaid( $o ); };
+        $money   = function() use ( &$last ) { return order_panel::money_short( wc_get_order( $last->get_id() ) ); };
+        foreach( array_filter( [ '_payment_intent_id', class_exists( 'WC_Stripe_API' ) ? '_stripe_intent_id' : '' ] ) as $meta ) {
+            foreach( [ 'requires_action', 'requires_payment_method', 'requires_confirmation' ] as $status ) {
+                $c::same( "$meta, to be reserved, would charge, $status", 1, $try( $meta, $status, 'automatic', $reserve ) );
+                $c::same( "$meta, to be reserved, reserves, $status", 0, $try( $meta, $status, 'manual', $reserve ) );
+                $c::same( "$meta, held before payment, $status", 1, $try( $meta, $status, 'manual', $hold ) );
+                $c::same( "$meta, money, $status", 'Never charged', $money() );
+                $c::same( "$meta, says it never got there, $status", false, stripos( order_panel::money_state( wc_get_order( $last->get_id() ) ), 'never reached' ) !== false );
+            }
+            $try( $meta, 'requires_action', 'automatic', $hold, true );
+            $c::same( "$meta, could not cancel, held", 'needs-review', $c::status( $last ) );
+            $c::same( "$meta, could not cancel, money", 'Check with processor', $money() );
+            $try( $meta, 'succeeded', 'automatic', $hold );
+            $c::same( "$meta, already charged, money", 'Check with processor', $money() );
+            $try( $meta, 'requires_action', 'automatic', $reserve, true );
+            $c::same( "$meta, could not cancel, cannot be reserved", 'unavailable', wc_get_order( $last->get_id() )->get_meta( '_mshield_hold' ) );
+        }
+        $c::same( 'already reserved, given back', 1, $try( '_payment_intent_id', 'requires_capture', 'manual', $hold ) );
+        $c::same( 'already reserved, money', 'Never charged', $money() );
+        foreach( [ 'requires_capture' => 'manual', 'succeeded' => 'automatic' ] as $status => $capture ) {
+            $c::same( "back from the bank, $status", 0, $try( '_payment_intent_id', $status, $capture, $reserve ) );
+            $c::same( "back from the bank, $status, goes on", 'authorized', $last->get_meta( '_mshield_hold' ) );
+        }
+        if( class_exists( 'WC_Stripe_API' ) ) $c::same( 'checkout session', 1, $try( '_stripe_checkout_session_id', 'open', '', $hold ) );
+        remove_filter( 'pre_http_request', $http, 5 );
+    },
+    'switched-at-checkout' => function() use ( $c ) {
+        // The second try rates better, and is by a method that can only charge.
+        $record = new ReflectionMethod( '\MightyShield\Protection\risk_recorder', 'record' );
+        $record->setAccessible( true );
+        foreach( [ 'trusted', 'low', 'elevated', 'high', 'rejected' ] as $level ) $c::options( [ "mshield_level_{$level}_action" => 'none' ] );
+        foreach( [ 'cod' => 'needs-review', 'stripe' => 'pending' ] as $method => $status ) {
+            $o = $c::order( $method );
+            $o->update_meta_data( '_mshield_hold', 'authorized' );
+            $o->save();
+            $end = function() { throw new \Exception( 'ended' ); };
+            add_filter( 'mshield_detained_redirect', $end );
+            try { $record->invoke( ( new ReflectionClass( '\MightyShield\Protection\risk_recorder' ) )->newInstance(), $o ); } catch( \Exception $e ) {}
+            remove_filter( 'mshield_detained_redirect', $end );
+            $c::same( $method, $status, $c::status( $o ) );
+        }
+    },
+    'session-cannot-reserve' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        // Payment Plugins for Stripe answers for the other plugin's orders.
+        if( $o->get_payment_method() !== 'stripe' ) return;
+        $c::same( 'card', true, \MightyShield\Includes\ai_capture::force_auth_only( $o ) );
+        $_POST['wc_stripe_checkout_session_id'] = 'cs_check';
+        $c::same( 'checkout session', false, \MightyShield\Includes\ai_capture::force_auth_only( $o ) );
+        $_POST['wc-stripe-payment-token'] = '12';
+        $c::same( 'saved card', true, \MightyShield\Includes\ai_capture::force_auth_only( $o ) );
+        unset( $_POST['wc_stripe_checkout_session_id'], $_POST['wc-stripe-payment-token'] );
+    },
+    'own-capture-rule-loses' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        $o->update_meta_data( '_mshield_hold', 'authorized' );
+        $o->save();
+        $rule = function( $args ) { $args['capture_method'] = 'automatic'; return $args; };
+        foreach( [ 'wc_stripe_payment_intent_args', 'wc_stripe_generate_create_intent_request' ] as $hook ) {
+            add_filter( $hook, $rule );
+            $c::same( $hook, 'manual', apply_filters( $hook, [ 'capture_method' => 'automatic' ], $o, null )['capture_method'] );
+            remove_filter( $hook, $rule );
+        }
+    },
+    'cleared-then-tried-again' => function() use ( $c ) {
+        foreach( [ 'hold_authorized', 'hold_paid' ] as $do ) {
+            $o = $c::order( 'stripe' );
+            $o->update_meta_data( '_mshield_review', 'clean' );
+            $o->save();
+            $c::same( "$do, dealt with", true, response::$do( $o, 'Check.' ) );
+            $o = wc_get_order( $o->get_id() );
+            $notes = implode( ' ', wp_list_pluck( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ), 'content' ) );
+            $c::same( "$do, says held", false, stripos( $notes, 'held for review' ) !== false );
+            $c::same( "$do, says why not", true, stripos( $notes, 'already approved' ) !== false );
+            $c::same( "$do, marked", '', (string) $o->get_meta( '_mshield_hold' ) );
+        }
+    },
+    'staff-take-a-payment' => function() use ( $c ) {
+        $o = $c::order( 'stripe_cc' );
+        $o->update_meta_data( '_mshield_hold', 'authorized' );
+        $o->save();
+        $admins = get_users( [ 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ] );
+        wp_set_current_user( (int) $admins[0] );
+        foreach( [ 'stripe_cc', 'stripe_link' ] as $method ) {
+            $c::same( "$method, to be reserved", true, is_wp_error( apply_filters( 'wc_stripe_process_payment_result', null, $o, (object) [ 'id' => $method ] ) ) );
+        }
+        $c::same( 'left alone', 'pending', $c::status( $o ) );
+        $c::same( 'an ordinary order', null, apply_filters( 'wc_stripe_process_payment_result', null, $c::order( 'stripe_cc' ), (object) [ 'id' => 'stripe_cc' ] ) );
+        wp_set_current_user( 0 );
+    },
+    'pay-form-is-checked-first' => function() use ( $c ) {
+        $try = function( $post, $options = [] ) use ( $c ) {
+            $c::reset();
+            $c::options( $options );
+            $o = $c::order( 'stripe' );
+            $o->update_meta_data( '_mshield_hold', 'authorized' );
+            $o->save();
+            $_POST = $post;
+            $end   = function() { throw new \Exception( 'ended' ); };
+            add_filter( 'mshield_detained_redirect', $end );
+            try { do_action( 'woocommerce_before_pay_action', $o ); } catch( \Exception $e ) {}
+            remove_filter( 'mshield_detained_redirect', $end );
+            $_POST = [];
+            return $c::status( $o );
+        };
+        $c::same( 'terms not ticked', 'pending', $try( [ 'payment_method' => 'cod', 'terms-field' => '1' ] ) );
+        $c::same( 'terms ticked', 'needs-review', $try( [ 'payment_method' => 'cod', 'terms-field' => '1', 'terms' => 'on' ] ) );
+        $c::same( 'not offered', 'pending', $try( [ 'payment_method' => 'no_such_method' ] ) );
+        $c::same( 'Observe mode', 'pending', $try( [ 'payment_method' => 'cod' ], [ 'mshield_enforcement_mode' => 'observe' ] ) );
+        $c::same( 'switched off', 'pending', $try( [ 'payment_method' => 'cod' ], [ 'mshield_enabled' => 'no' ] ) );
     },
     'firewall-ignores-capitals' => function() use ( $c ) {
         $classes = [ '\MightyShield\Firewall\ip_blocklist', '\MightyShield\Firewall\api_firewall' ];

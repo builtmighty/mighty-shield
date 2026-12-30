@@ -221,6 +221,10 @@ Fixes three network checks that had never worked and removes a blocking request 
 * Fixed: with WooCommerce Subscriptions and the classic checkout, an order held before payment never got its subscription, so a customer who was approved and paid once was never billed again.
 * Fixed: an order marked Fraud while the customer was still paying went through when the payment arrived. It is held now.
 * Fixed: when a card was declined and the customer tried another on an order set to be reserved only, the second card was charged in full. That includes Payment Plugins for Stripe, which has a pay route of its own. If the customer switches to a payment method that cannot reserve, the order is held before payment instead.
+* Fixed: a payment left unfinished, such as a bank prompt open in another tab, could still be completed after the order was held. It is cancelled now with the official Stripe plugin, Payment Plugins for Stripe and WooPayments. If it cannot be cancelled, the order tells you to check with your payment processor.
+* Fixed: an order set to be reserved only was charged in full when it was paid through Stripe's Adaptive Pricing. It is held before payment now.
+* Fixed: a store with payment capture code of its own could override MightyShield, so an order it was to reserve was charged.
+* Fixed: an order you had already approved, and that rated badly on another try, got a note saying it was held. The note now says your approval stands.
 * Fixed: a blocked IP address could reach the block checkout by writing its web address in different capitals.
 * Fixed: with Payment Plugins for Stripe, a customer trying to pay for a held order was told its status was Needs Review.
 * Fixed: with Payment Plugins for Stripe, an order set to be held before payment could be charged and sent on its way, because that plugin runs the checkout in a way MightyShield did not recognise.
