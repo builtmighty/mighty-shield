@@ -42,6 +42,8 @@ class mshield_email_check {
 
         $_SERVER['REMOTE_ADDR'] = self::IP;
 
+        self::shipped();
+
         // Which WooCommerce email is being sent, noted just before wp_mail().
         add_filter( 'woocommerce_mail_callback_params', function( $params, $email ) {
             self::$last_id = is_object( $email ) ? $email->id : '';
@@ -162,14 +164,32 @@ class mshield_email_check {
     }
 
     /** What the WooCommerce app does: a PUT to wc/v3, as a store manager. */
-    public static function api( $order, $body, $path = '', $method = 'PUT' ) {
-        $request = new WP_REST_Request( $method, '/wc/v3/orders/' . ( $path !== '' ? $path : $order->get_id() ) );
+    public static function api( $order, $body, $path = '', $method = 'PUT', $version = 'v3' ) {
+        $request = new WP_REST_Request( $method, '/wc/' . $version . '/orders/' . ( $path !== '' ? $path : $order->get_id() ) );
         $request->set_body_params( $body );
         $admins = get_users( [ 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ] );
         wp_set_current_user( (int) $admins[0] );
         $response = rest_do_request( $request );
         wp_set_current_user( 0 );
         return $response;
+    }
+
+    /** A status a shipping plugin might add. */
+    public static function shipped() {
+        register_post_status( 'wc-shipped', [ 'label' => 'Shipped' ] );
+        add_filter( 'wc_order_statuses', function( $all ) { return $all + [ 'wc-shipped' => 'Shipped' ]; } );
+    }
+
+    /** The order status hooks that ran while this did. */
+    public static function fired( $do ) {
+        $ran   = [];
+        $watch = function( $hook ) use ( &$ran ) {
+            if( strpos( $hook, 'woocommerce_order_status_' ) === 0 ) $ran[] = substr( $hook, 25 );
+        };
+        add_action( 'all', $watch );
+        $do();
+        remove_action( 'all', $watch );
+        return $ran;
     }
 
     /** Every order rates High and is held after payment. */
@@ -659,7 +679,7 @@ $checks = [
 
     // Needs Review has to use up what On hold uses up, and give it back.
     'uses-up-like-on-hold' => function() use ( $c ) {
-        foreach( [ [ 'HELD', 'processing', 'completed' ], [ 'HELD', 'cancelled' ], [ 'paid', 'HELD', 'processing' ], [ 'HELD', 'pending', 'HELD' ], [ 'HELD', 'failed' ] ] as $steps ) {
+        foreach( [ [ 'HELD', 'processing', 'completed' ], [ 'HELD', 'cancelled' ], [ 'paid', 'HELD', 'processing' ] ] as $steps ) {
             $trail = [];
             foreach( [ 'on-hold', 'needs-review' ] as $status ) {
                 $trail[ $status ] = $c::used_up( str_replace( 'HELD', $status, $steps ) );
@@ -750,6 +770,113 @@ $checks = [
             $c::same( 'status', 'cancelled', $c::status( $o ) );
             $c::same( 'told to refund', $paid, strpos( $r[0], 'so refund it' ) !== false );
         }
+    },
+
+    'hand-held' => function() use ( $c ) {
+        $o = $c::order();
+        $o->update_status( 'processing' );
+        $c::end_request();
+        wc_get_order( $o->get_id() )->update_status( 'needs-review', '', true );
+        $c::end_request();
+        $c::emails( 1, 1 );
+        $c::same( 'says stop', true, stripos( $c::subject( 'mshield_review_order' ), 'do not ship' ) !== false );
+        // Cleared, then held again: that is a new question for staff.
+        $c::decide( $o, 'approve' );
+        wc_get_order( $o->get_id() )->update_status( 'needs-review', '', true );
+        $c::emails( 2, 2, 'second time:' );
+    },
+
+    // Nothing but a decision, a cancellation or a refund gets a held order out.
+    'held-stays-held' => function() use ( $c ) {
+        $o = $c::order( 'bacs' );
+        $o->update_status( 'on-hold' );
+        wc_get_order( $o->get_id() )->update_status( 'needs-review', '', true );
+        foreach( [ 'processing', 'completed', 'on-hold', 'pending', 'failed', 'shipped' ] as $to ) {
+            foreach( [ [ '', true ], [ 'Order status changed by bulk edit:', true ], [ '', false ] ] as list( $note, $manual ) ) {
+                $before = count( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ) );
+                $fired  = $c::fired( function() use ( $o, $to, $note, $manual ) {
+                    wc_get_order( $o->get_id() )->update_status( $to, $note, $manual );
+                } );
+                $f = wc_get_order( $o->get_id() );
+                $c::same( $to . ' status', 'needs-review', $f->get_status() );
+                $c::same( $to . ' paid date', null, $f->get_date_paid() );
+                $c::same( $to . ' completed date', null, $f->get_date_completed() );
+                $c::same( $to . ' status hooks', [], $fired );
+                $notes = wc_get_order_notes( [ 'order_id' => $o->get_id() ] );
+                $c::same( $to . ' notes added', 1, count( $notes ) - $before );
+                $c::same( $to . ' note has the link', true, strpos( $notes[0]->content, 'order_id=' . $o->get_id() ) !== false );
+            }
+        }
+        // A gateway with something to say is still heard.
+        wc_get_order( $o->get_id() )->update_status( 'on-hold', 'A dispute was created for this order.' );
+        $c::same( 'gateway note', 'A dispute was created for this order.', trim( wc_get_order_notes( [ 'order_id' => $o->get_id() ] )[0]->content ) );
+        $c::decide( $o, 'approve' );
+        $c::same( 'still headed for', 'on-hold', $c::status( $o ) );
+    },
+
+    'held-then-paid' => function() use ( $c ) {
+        $o = $c::order( 'bacs' );
+        $o->update_status( 'on-hold' );
+        wc_get_order( $o->get_id() )->update_status( 'needs-review' );
+        $fired = $c::fired( function() use ( $o ) { wc_get_order( $o->get_id() )->payment_complete( 'late' ); } );
+        $f = wc_get_order( $o->get_id() );
+        $c::same( 'status', 'needs-review', $f->get_status() );
+        $c::same( 'paid', true, (bool) $f->get_date_paid() );
+        $c::same( 'transaction', 'late', $f->get_transaction_id() );
+        $c::same( 'status hooks', [], $fired );
+        $c::decide( $o, 'approve' );
+        $c::same( 'approved', 'completed', $c::status( $o ) );
+    },
+
+    'held-can-leave' => function() use ( $c ) {
+        $hold = function() use ( $c ) {
+            $o = $c::order();
+            $o->update_status( 'processing' );
+            wc_get_order( $o->get_id() )->update_status( 'needs-review' );
+            return $o;
+        };
+        $o = $hold();
+        wc_get_order( $o->get_id() )->update_status( 'cancelled', '', true );
+        $c::same( 'cancelled', 'cancelled', $c::status( $o ) );
+        $o = $hold();
+        wc_create_refund( [ 'order_id' => $o->get_id(), 'amount' => 5 ] );
+        $c::same( 'part refunded', 'needs-review', $c::status( $o ) );
+        wc_create_refund( [ 'order_id' => $o->get_id(), 'amount' => wc_get_order( $o->get_id() )->get_remaining_refund_amount() ] );
+        $c::same( 'refunded', 'refunded', $c::status( $o ) );
+        $o = $hold();
+        $f = wc_get_order( $o->get_id() );
+        $f->set_billing_city( 'Reno' );
+        $f->save();
+        $c::same( 'edited', 'Reno', wc_get_order( $o->get_id() )->get_billing_city() );
+        $f->delete( false );
+        $c::same( 'trashed', 'trash', $c::status( $o ) );
+        $f = wc_get_order( $o->get_id() );
+        method_exists( $f, 'untrash' ) ? $f->untrash() : wp_untrash_post( $f->get_id() );
+        $c::same( 'back from the trash', 'needs-review', $c::status( $o ) );
+    },
+
+    'hand-held-api' => function() use ( $c ) {
+        $o = $c::order( 'bacs' );
+        $o->update_status( 'on-hold' );
+        $c::same( 'the app can set it', 200, $c::api( $o, [ 'status' => 'needs-review' ] )->get_status() );
+        $c::same( 'it is set', 'needs-review', $c::status( $o ) );
+        foreach( [ 'v2', 'v3' ] as $version ) {
+            $refused = [ [ 'set_paid' => true ], [ 'status' => 'completed', 'meta_data' => [ [ 'key' => '_mshield_review', 'value' => 'clean' ] ] ] ];
+            foreach( [ 'processing', 'completed', 'on-hold', 'pending', 'failed' ] as $to ) $refused[] = [ 'status' => $to ];
+            foreach( $refused as $body ) {
+                $r    = $c::api( $o, $body, '', 'PUT', $version );
+                $when = $version . ' ' . wp_json_encode( $body );
+                $c::same( $when . ' code', 'mshield_order_held', $r->get_data()['code'] ?? $r->get_status() );
+                $c::same( $when . ' link', true, strpos( $r->get_data()['message'] ?? '', 'order_id=' . $o->get_id() ) !== false );
+                $c::same( $when . ' status', 'needs-review', $c::status( $o ) );
+                $c::same( $when . ' paid date', null, wc_get_order( $o->get_id() )->get_date_paid() );
+            }
+            $c::same( $version . ' meta alone', 200, $c::api( $o, [ 'meta_data' => [ [ 'key' => '_mshield_review', 'value' => 'clean' ] ] ], '', 'PUT', $version )->get_status() );
+            $c::same( $version . ' meta does not release', true, \MightyShield\Includes\hold::is_held( wc_get_order( $o->get_id() ) ) );
+            $c::same( $version . ' address', 200, $c::api( $o, [ 'status' => 'needs-review', 'billing' => [ 'city' => 'Reno' ] ], '', 'PUT', $version )->get_status() );
+        }
+        $c::same( 'cancel', 200, $c::api( $o, [ 'status' => 'cancelled' ] )->get_status() );
+        $c::same( 'cancelled', 'cancelled', $c::status( $o ) );
     },
 
     'stripe-observe' => function() use ( $c ) {

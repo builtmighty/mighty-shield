@@ -974,6 +974,19 @@ class response {
     }
 
     /**
+     * Whether a reviewer's decision is being carried out right now.
+     *
+     * @since   3.2.0
+     *
+     * @return  bool
+     */
+    public static function is_deciding() {
+
+        return self::$deciding;
+
+    }
+
+    /**
      * Whether this order is still waiting on a human.
      *
      * The routes that actually HOLD an order, which is a smaller set than the
@@ -1018,6 +1031,8 @@ class response {
      * @return  bool
      */
     public static function is_held( $order ) {
+
+        if( hold::is_held( $order ) ) return true;
 
         if( (string) $order->get_meta( '_mshield_review' ) !== '' ) return false;
         if( (string) $order->get_meta( '_mshield_ai_decision' ) !== '' ) return false;
@@ -1118,21 +1133,25 @@ class response {
 
         if( $creating || ! $order instanceof \WC_Order ) return $order;
 
-        $moves_on = \in_array( $request['status'], [ 'processing', 'completed' ], true ) || true === $request['set_paid'];
-
-        if( ! $moves_on ) return $order;
-
-        // Read again: $order already carries any meta this request sends, so
-        // asking it would let the request clear its own hold.
+        // Read again: $order already carries what this request sends, so asking
+        // it would let the request clear its own hold.
         $stored = wc_get_order( $order->get_id() );
 
         if( ! $stored instanceof \WC_Order || ! self::is_held( $stored ) ) return $order;
+
+        $to = (string) $request['status'];
+
+        $moves_on = hold::is_held( $stored )
+            ? $to !== '' && $to !== hold::STATUS && ! hold::may_leave( $to )
+            : \in_array( $to, [ 'processing', 'completed' ], true );
+
+        if( ! $moves_on && true !== $request['set_paid'] ) return $order;
 
         return new \WP_Error(
             'mshield_order_held',
             sprintf(
                 /* translators: 1: order number, 2: link to the review page. */
-                __( 'Order #%1$s is on hold for suspected fraud, so its status was not changed. Approve or deny it here first: %2$s', 'mighty-shield' ),
+                __( 'Order #%1$s is held for review, so its status was not changed. Approve or deny it here first: %2$s', 'mighty-shield' ),
                 $stored->get_order_number(),
                 \MightyShield\Admin\fraud_review::order_url( $stored )
             ),

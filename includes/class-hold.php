@@ -35,6 +35,20 @@ class hold {
     private const HEADED_FOR = '_mshield_headed_for';
 
     /**
+     * The ways out of Needs Review that are not a decision to ship.
+     *
+     * @since   3.2.0
+     */
+    private const EXITS = [ 'cancelled', 'refunded', 'trash' ];
+
+    /**
+     * Orders WooCommerce is recording a payment on right now.
+     *
+     * @since   3.2.0
+     */
+    private static $paying = [];
+
+    /**
      * Register the hooks.
      *
      * @since   3.2.0
@@ -62,6 +76,8 @@ class hold {
 
         // Last, so nothing changes the status after this has looked at it.
         add_action( 'woocommerce_before_order_object_save', [ __CLASS__, 'before_save' ], PHP_INT_MAX );
+        add_action( 'woocommerce_pre_payment_complete', [ __CLASS__, 'payment_starts' ] );
+        add_action( 'woocommerce_payment_complete', [ __CLASS__, 'payment_ends' ], PHP_INT_MAX );
 
     }
 
@@ -175,9 +191,145 @@ class hold {
         $stored = wc_get_order( $order->get_id() );
         if( ! $stored instanceof \WC_Order ) return;
 
-        if( self::is_held( $order ) && ! self::is_held( $stored ) ) {
+        if( self::is_held( $stored ) ) {
+
+            if( ! self::may_leave( $order->get_status() ) ) self::keep( $order, $stored );
+
+        } elseif( self::is_held( $order ) ) {
+
             $order->update_meta_data( self::HEADED_FOR, $stored->get_status() );
+
         }
+
+    }
+
+    /**
+     * Whether a held order may move to this status now.
+     *
+     * @since   3.2.0
+     *
+     * @param   string  $to
+     * @return  bool
+     */
+    public static function may_leave( $to ) {
+
+        if( \in_array( $to, self::EXITS, true ) ) return true;
+
+        // Approve is moving it. Never to Failed, though: that is Stripe giving
+        // up on a capture, and the order still needs somebody to look at it.
+        return response::is_deciding() && $to !== 'failed';
+
+    }
+
+    /**
+     * Put the status back before the change is ever written.
+     *
+     * WooCommerce runs a status's hooks after the save, and those hooks are
+     * what charge a reserved card and email the customer. Changed back here,
+     * the order was never in the other status and none of them run.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order      With the change on it, unsaved.
+     * @param   \WC_Order   $stored     As it is in the database.
+     */
+    private static function keep( $order, $stored ) {
+
+        $to     = $order->get_status();
+        $change = self::transition( $order );
+        $note   = trim( (string) ( $change['note'] ?? '' ) );
+        $paying = isset( self::$paying[ $order->get_id() ] );
+
+        $order->set_status( self::STATUS );
+        self::transition( $order, true );
+        self::undo_dates( $order, $stored );
+
+        // A gateway reporting a dispute or a payment has something to say, and
+        // the order is the only place it says it.
+        if( $note !== '' && empty( $change['manual'] ) ) {
+            $order->add_order_note( $note );
+            return;
+        }
+
+        if( $paying ) return;
+
+        $order->add_order_note( sprintf(
+            /* translators: 1: order status, e.g. Processing. 2: link to the review page. */
+            __( 'MightyShield: not moved to %1$s, because this order is held for review. Approve or deny it here: %2$s', 'mighty-shield' ),
+            wc_get_order_status_name( $to ),
+            \MightyShield\Admin\fraud_review::order_url( $order )
+        ), 0, ! empty( $change['manual'] ) );
+
+    }
+
+    /**
+     * Take back a paid or completed date that only the status change set.
+     *
+     * WooCommerce stamps them as the status is set. A payment that is really
+     * being recorded keeps its date.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   \WC_Order   $stored
+     */
+    private static function undo_dates( $order, $stored ) {
+
+        $order->set_date_completed( $stored->get_date_completed() );
+
+        if( ! isset( self::$paying[ $order->get_id() ] ) ) $order->set_date_paid( $stored->get_date_paid() );
+
+    }
+
+    /**
+     * Read the status change an order is carrying, or drop it.
+     *
+     * WooCommerce has no method for either. Without dropping it, an order put
+     * back to Needs Review logs a change from Needs Review to Needs Review.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   bool        $drop
+     * @return  array
+     */
+    private static function transition( $order, $drop = false ) {
+
+        $reach = \Closure::bind( function() use ( $drop ) {
+            $change = $this->status_transition ?? false;
+            if( $drop ) $this->status_transition = false;
+            return $change;
+        }, $order, \WC_Order::class );
+
+        $change = $reach();
+
+        return is_array( $change ) ? $change : [];
+
+    }
+
+    /**
+     * WooCommerce has begun recording a payment.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    public static function payment_starts( $order_id ) {
+
+        self::$paying[ (int) $order_id ] = true;
+
+    }
+
+    /**
+     * WooCommerce has finished recording a payment.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    public static function payment_ends( $order_id ) {
+
+        unset( self::$paying[ (int) $order_id ] );
 
     }
 
@@ -231,6 +383,7 @@ class hold {
         if( (string) $order->get_meta( '_mshield_hold' ) !== '' ) $order->update_meta_data( '_mshield_hold', 'released' );
         if( response::is_detained( $order ) ) $order->update_meta_data( '_mshield_detained', 'released' );
         $order->delete_meta_data( self::HEADED_FOR );
+        review_email::forget( $order );
 
         // Most gateways move the order on themselves when they take the money.
         if( ! self::is_held( $order ) ) {

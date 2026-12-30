@@ -89,6 +89,7 @@ class review_email {
         // Late, so everything else that reacts to On hold has finished with
         // the order before it is described to somebody.
         add_action( 'woocommerce_order_status_on-hold', [ __CLASS__, 'request' ], 9999 );
+        add_action( 'woocommerce_order_status_' . hold::STATUS, [ __CLASS__, 'request' ], 9999 );
 
         add_filter( 'woocommerce_email_enabled_new_order', [ __CLASS__, 'allow_new_order' ], 9999, 2 );
         add_action( 'shutdown', [ __CLASS__, 'end_of_request' ], 0 );
@@ -162,6 +163,21 @@ class review_email {
             $order->update_meta_data( self::SENT, gmdate( 'Y-m-d H:i:s' ) );
             $order->save_meta_data();
         }
+
+    }
+
+    /**
+     * Start afresh on an order that has been approved, so that holding it a
+     * second time asks staff a second time.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order  Saved by the caller.
+     */
+    public static function forget( $order ) {
+
+        $order->delete_meta_data( self::SENT );
+        $order->delete_meta_data( self::NOTED );
 
     }
 
