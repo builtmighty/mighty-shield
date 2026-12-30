@@ -46,8 +46,9 @@ class ip_blocklist {
      * @since   1.2.0
      */
     private const PROTECTED_PATTERNS = [
-        '#^/wc/store(/v\d+)?/cart#',
-        '#^/wc/store(/v\d+)?/checkout#',
+        // In any capitals, because WordPress serves them that way.
+        '#^/wc/store(/v\d+)?/cart#i',
+        '#^/wc/store(/v\d+)?/checkout#i',
     ];
 
     /**
