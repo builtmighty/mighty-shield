@@ -146,6 +146,20 @@ class mshield_email_check {
         ], $order );
     }
 
+    /** Background AI review on, answering with this trust rating. */
+    public static function ai( $trust ) {
+        self::$ai_trust = $trust;
+        $options = [
+            'mshield_ai_enabled'       => 'yes',
+            'mshield_ai_mode'          => 'async',
+            'mshield_ai_provider'      => 'anthropic',
+            'mshield_ai_anthropic_key' => 'check-script',
+            'mshield_level_high_action' => 'hold_unpaid',
+        ];
+        foreach( [ 'trusted', 'low', 'elevated', 'high' ] as $level ) $options[ 'mshield_level_' . $level . '_ai' ] = 'yes';
+        self::options( $options );
+    }
+
     /** What happens when the checkout request ends. */
     public static function end_request() {
         if( class_exists( '\MightyShield\Includes\review_email' ) && method_exists( '\MightyShield\Includes\review_email', 'end_of_request' ) ) {
@@ -401,6 +415,20 @@ $checks = [
         $c::emails( 1, 0, 'after the job runs:' );
         $c::end_request();
         $c::emails( 1, 0, 'after both:' );
+    },
+
+    'ai-holds-unpaid' => function() use ( $c ) {
+        $c::ai( 40 );
+        $o = $c::order( 'bacs' );
+        ai_async::queue( $o );
+        $o->update_status( 'on-hold' );
+        ai_async::run( $o->get_id() );
+        $f = wc_get_order( $o->get_id() );
+        $c::same( 'ai rating', '40', (string) $f->get_meta( '_mshield_ai_rating' ) );
+        $c::same( 'held before payment', 'yes', $f->get_meta( '_mshield_detained' ) );
+        $c::same( 'left in the queue', '', (string) $f->get_meta( '_mshield_ai_queued' ) );
+        $c::same( 'status', 'on-hold', $f->get_status() );
+        $c::same( 'review emails', 1, $c::count( 'mshield_review_order' ) );
     },
 
     'stripe-observe' => function() use ( $c ) {

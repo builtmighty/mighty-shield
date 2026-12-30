@@ -226,6 +226,7 @@ class ai_async {
         // then rate it on the model's opinion alone -- which is the shape of
         // the 1.8.1 engine this one replaced.
         risk_context::reset();
+        response::in_background( true );
 
         try {
 
@@ -294,6 +295,7 @@ class ai_async {
 
         } finally {
 
+            response::in_background( false );
             risk_context::reset();
 
         }
