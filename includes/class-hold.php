@@ -330,7 +330,11 @@ class hold {
         $order->update_meta_data( self::HEADED_FOR, $unpaid ? 'pending' : $order->get_status() );
         $order->update_meta_data( self::WAS_IN, $stored->get_status() );
         $order->set_status( self::STATUS, (string) ( $change['note'] ?? '' ), ! empty( $change['manual'] ) );
-        self::undo_dates( $order, $stored );
+        $order->set_date_completed( $stored->get_date_completed() );
+
+        // Otherwise the date stays: some gateways record a payment only by
+        // moving the order to Processing.
+        if( $unpaid ) $order->set_date_paid( $stored->get_date_paid() );
 
     }
 

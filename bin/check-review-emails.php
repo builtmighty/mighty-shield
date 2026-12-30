@@ -1424,6 +1424,37 @@ $checks = [
             $c::same( "$hold: subscription, renewal approved", 'active', wcs_get_subscription( $sub->get_id() )->get_status() );
         }
     },
+    // Gateways do not all record a payment the same way.
+    'money-is-described-truly' => function() use ( $c ) {
+        // Straight to Processing, without payment_complete().
+        $o = $c::parcel();
+        response::hold_paid( $o, 'Check.' );
+        $o->set_transaction_id( 'x' );
+        $o->update_status( 'processing' );
+        $c::same( 'moved without payment_complete', [ 'needs-review', 'Taken in full' ], [ $c::status( $o ), order_panel::money_short( wc_get_order( $o->get_id() ) ) ] );
+
+        // Stripe's own review: charged, then put On hold with no paid date.
+        $o = $c::order( 'stripe' );
+        response::hold_paid( $o, 'Check.' );
+        $o->update_meta_data( '_stripe_charge_captured', 'yes' );
+        $o->update_status( 'on-hold' );
+        $c::same( 'charged, in Stripe review', 'Taken in full', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+
+        // A bank debit on its way, or a gateway we cannot read.
+        $o = $c::order( 'card' );
+        response::hold_paid( $o, 'Check.' );
+        $o->set_transaction_id( 'x' );
+        $o->update_status( 'on-hold' );
+        $f = wc_get_order( $o->get_id() );
+        $c::same( 'a transaction, no payment', 'Check with processor', order_panel::money_short( $f ) );
+        $c::same( 'says nothing to refund', false, strpos( order_panel::decision_hint( $f ) . $c::decide( $o, 'block' )[0], 'nothing to refund' ) );
+
+        // Cash on delivery is still unpaid.
+        $o = $c::order( 'cod' );
+        response::hold_paid( $o, 'Check.' );
+        $o->update_status( 'processing' );
+        $c::same( 'cash on delivery', 'No payment yet', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );

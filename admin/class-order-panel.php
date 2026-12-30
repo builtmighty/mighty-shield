@@ -70,6 +70,10 @@ class order_panel {
             return __( 'Block this order? The reserved payment is released and the address is blocked. If the processor cannot confirm the release, the order stays held for review.', 'mighty-shield' );
         }
 
+        if( self::is_unsure( $order ) ) {
+            return __( 'Block this order? It is cancelled and the address is blocked. Check with your payment processor whether the customer was charged; nothing is refunded for you.', 'mighty-shield' );
+        }
+
         if( ! self::has_money( $order ) ) {
             return __( 'Block this order? It is cancelled and the address is blocked. No payment has been recorded.', 'mighty-shield' );
         }
@@ -719,6 +723,10 @@ class order_panel {
             return __( 'The funds are reserved on the card but not taken.', 'mighty-shield' );
         }
 
+        if( self::is_unsure( $order ) ) {
+            return __( 'A payment was started, but this order does not show that it finished. Check with your payment processor.', 'mighty-shield' );
+        }
+
         if( ! self::has_money( $order ) ) {
             return __( 'No payment has been recorded for this order yet.', 'mighty-shield' );
         }
@@ -740,7 +748,7 @@ class order_panel {
      */
     public static function never_charged( $order ) {
 
-        return response::is_detained( $order ) && ! self::has_money( $order );
+        return response::is_detained( $order ) && ! self::has_money( $order ) && ! self::is_unsure( $order );
 
     }
 
@@ -756,6 +764,7 @@ class order_panel {
 
         if( self::never_charged( $order ) )        return __( 'Never charged', 'mighty-shield' );
         if( ai_capture::is_authorized( $order ) )    return __( 'Reserved, not taken', 'mighty-shield' );
+        if( self::is_unsure( $order ) )              return __( 'Check with processor', 'mighty-shield' );
         if( ! self::has_money( $order ) )              return __( 'No payment yet', 'mighty-shield' );
 
         return __( 'Taken in full', 'mighty-shield' );
@@ -903,6 +912,10 @@ class order_panel {
                     wc_get_order_status_name( $to )
                 );
 
+            if( self::is_unsure( $order ) ) {
+                return $approve . ' ' . __( 'Block cancels the order and blocks the IP. Check with your payment processor whether there is anything to refund.', 'mighty-shield' );
+            }
+
             return $approve . ' ' . ( self::has_money( $order )
                 ? __( 'Block cancels the order and blocks the IP, then tells you how to refund. It will not refund automatically.', 'mighty-shield' )
                 : __( 'Block cancels the order and blocks the IP. There is nothing to refund.', 'mighty-shield' ) );
@@ -949,7 +962,26 @@ class order_panel {
         // held, and on cash on delivery nothing has been paid by then.
         if( $order->get_date_paid() ) return true;
 
+        // Stripe charges a payment it wants to review itself, and records no
+        // paid date until that is over.
+        if( $order->get_payment_method() === 'stripe' && $order->get_meta( '_stripe_charge_captured' ) === 'yes' ) return true;
+
         return $order->is_paid();
+
+    }
+
+    /**
+     * Whether the processor has heard of this order, but nothing here says how
+     * that ended: a bank debit still clearing, or a gateway we cannot read.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    private static function is_unsure( $order ) {
+
+        return ! self::has_money( $order ) && (string) $order->get_transaction_id() !== '';
 
     }
 
@@ -1484,11 +1516,21 @@ class order_panel {
         // nobody has sent.
         if( ! self::has_money( $order ) ) {
 
+            // Asked first: cancelling can change the answer.
+            $unsure = self::is_unsure( $order );
+
             $order->update_status( 'cancelled', __( 'MightyShield: blocked in review.', 'mighty-shield' ) );
 
             \MightyShield\Protection\outcomes::set_manual( $order, 'fraud' );
 
             db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'blocked', 'Order #' . $order->get_id() . ' blocked in review' );
+
+            if( $unsure ) {
+                return [ $blocked
+                    ? __( 'Order blocked and cancelled, and the IP added to the blocklist. Check with your payment processor whether the customer was charged, and refund it there if so.', 'mighty-shield' )
+                    : __( 'Order blocked and cancelled. Check with your payment processor whether the customer was charged, and refund it there if so.', 'mighty-shield' ),
+                    'warning' ];
+            }
 
             return [ $blocked
                 ? __( 'Order blocked and cancelled, and the IP added to the blocklist. No payment has been recorded, so there is nothing to refund.', 'mighty-shield' )
