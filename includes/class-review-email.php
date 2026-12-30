@@ -33,6 +33,37 @@ class review_email {
     private const SENT = '_mshield_review_email_sent';
 
     /**
+     * The job that sends a New order email nothing else got round to sending.
+     *
+     * While it is scheduled, that order's email is waiting; there is no other
+     * record of it.
+     *
+     * @since   3.2.0
+     */
+    const HOOK = 'mshield_send_new_order';
+
+    /**
+     * Longest a New order email waits for a check, in seconds.
+     *
+     * @since   3.2.0
+     */
+    private const LONGEST_WAIT = 600;
+
+    /**
+     * Orders whose New order email is waiting for this request to finish.
+     *
+     * @since   3.2.0
+     */
+    private static $waiting = [];
+
+    /**
+     * Set while a New order email that has waited is being sent.
+     *
+     * @since   3.2.0
+     */
+    private static $sending = false;
+
+    /**
      * Register the hooks.
      *
      * @since   3.2.0
@@ -46,6 +77,8 @@ class review_email {
         add_action( 'woocommerce_order_status_on-hold', [ __CLASS__, 'request' ], 9999 );
 
         add_filter( 'woocommerce_email_enabled_new_order', [ __CLASS__, 'allow_new_order' ], 9999, 2 );
+        add_action( 'shutdown', [ __CLASS__, 'end_of_request' ], 0 );
+        add_action( self::HOOK, [ __CLASS__, 'send_waiting' ] );
 
     }
 
@@ -121,7 +154,8 @@ class review_email {
     }
 
     /**
-     * Keep the New order email back while MightyShield holds the order.
+     * Keep the New order email back while MightyShield holds the order, or
+     * while a check that could hold it is still running.
      *
      * @since   3.2.0
      *
@@ -138,7 +172,96 @@ class review_email {
         // the copy it had before that happened.
         $fresh = wc_get_order( $order->get_id() );
 
-        return ! ( $fresh instanceof \WC_Order && response::is_held( $fresh ) );
+        if( ! $fresh instanceof \WC_Order ) return $enabled;
+        if( response::is_held( $fresh ) ) return false;
+
+        return self::$sending || ! self::must_wait( $fresh );
+
+    }
+
+    /**
+     * Whether a check is still to come that could hold this order, and the
+     * email has been put off because of it.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    private static function must_wait( $order ) {
+
+        // Nothing can hold an order in Observe mode or with protection off,
+        // and an email that went out already is being resent by somebody.
+        if( ! response::is_enforcing() || get_option( 'mshield_enabled', 'yes' ) !== 'yes' ) return false;
+        if( $order->get_new_order_email_sent() ) return false;
+
+        // Without a scheduler there is no safety net, and a New order email
+        // that never arrives is worse than one that arrives too soon.
+        if( ! function_exists( 'as_schedule_single_action' ) || ! function_exists( 'as_unschedule_action' ) ) return false;
+
+        if( ! self::awaiting_card_check( $order ) ) return false;
+
+        $id = $order->get_id();
+
+        if( ! as_next_scheduled_action( self::HOOK, [ $id ] ) ) {
+            if( ! as_schedule_single_action( time() + self::LONGEST_WAIT, self::HOOK, [ $id ], 'mighty-shield' ) ) return false;
+        }
+
+        self::$waiting[ $id ] = $id;
+
+        return true;
+
+    }
+
+    /**
+     * Whether the processor has yet to say how the card checks went.
+     *
+     * Stripe marks the order paid, which sends the email, and only then hands
+     * over the card's address and security code results. Both happen in one
+     * request, so waiting for the end of it is enough.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    private static function awaiting_card_check( $order ) {
+
+        return $order->get_meta( '_mshield_card_read' ) !== 'yes'
+            && gateways::supports( 'card_signals', $order->get_payment_method() );
+
+    }
+
+    /**
+     * Send what this request put off. The card checks have answered by now, or
+     * are not going to in this request.
+     *
+     * @since   3.2.0
+     */
+    public static function end_of_request() {
+
+        $waiting       = self::$waiting;
+        self::$waiting = [];
+
+        foreach( $waiting as $id ) {
+            // Nothing to unschedule means the job has already sent it.
+            if( as_unschedule_action( self::HOOK, [ $id ], 'mighty-shield' ) ) self::send_waiting( $id );
+        }
+
+    }
+
+    /**
+     * Send a New order email that waited, unless the order was held meanwhile.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    public static function send_waiting( $order_id ) {
+
+        self::$sending = true;
+        self::trigger_new_order( $order_id );
+        self::$sending = false;
 
     }
 
@@ -156,16 +279,27 @@ class review_email {
     public static function send_new_order( $order_id ) {
 
         add_filter( 'woocommerce_new_order_email_allows_resend', '__return_true', 9999 );
+        self::send_waiting( $order_id );
+        remove_filter( 'woocommerce_new_order_email_allows_resend', '__return_true', 9999 );
 
-        // The money has moved and the approval stands, whatever mail does.
+    }
+
+    /**
+     * Trigger WooCommerce's own New order email.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    private static function trigger_new_order( $order_id ) {
+
+        // The money has moved and an approval stands, whatever mail does.
         try {
             $emails = WC()->mailer()->get_emails();
             if( isset( $emails['WC_Email_New_Order'] ) ) $emails['WC_Email_New_Order']->trigger( $order_id );
         } catch( \Throwable $e ) {
             wc_get_logger()->error( 'New order email for order #' . $order_id . ' failed: ' . $e->getMessage(), [ 'source' => 'mighty-shield' ] );
         }
-
-        remove_filter( 'woocommerce_new_order_email_allows_resend', '__return_true', 9999 );
 
     }
 

@@ -385,7 +385,28 @@ $checks = [
     'stripe-never-answers' => function() use ( $c ) {
         $o = $c::order( 'stripe' );
         $o->payment_complete();
+        $c::emails( 0, 0, 'before the request ends:' );
         $c::end_request();
+        $c::emails( 1, 0 );
+        $c::same( 'fallback jobs left', false, as_next_scheduled_action( 'mshield_send_new_order', [ $o->get_id() ] ) );
+    },
+
+    // The request died before it could send, so the scheduled job does.
+    'stripe-request-dies' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        $o->payment_complete();
+        $c::emails( 0, 0, 'before the job runs:' );
+        $c::same( 'fallback job scheduled', true, (bool) as_next_scheduled_action( 'mshield_send_new_order', [ $o->get_id() ] ) );
+        do_action( 'mshield_send_new_order', $o->get_id() );
+        $c::emails( 1, 0, 'after the job runs:' );
+        $c::end_request();
+        $c::emails( 1, 0, 'after both:' );
+    },
+
+    'stripe-observe' => function() use ( $c ) {
+        $c::options( [ 'mshield_enforcement_mode' => 'observe' ] );
+        $o = $c::order( 'stripe' );
+        $o->payment_complete();
         $c::emails( 1, 0 );
     },
 
