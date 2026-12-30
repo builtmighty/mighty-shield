@@ -213,6 +213,40 @@ class mshield_email_check {
         ] );
     }
 
+    /** WooCommerce's emails go through its background queue from here on, or stop doing so. */
+    public static function defer( $on ) {
+        $from  = [ 'WC_Emails', $on ? 'send_transactional_email' : 'queue_transactional_email' ];
+        $to    = [ 'WC_Emails', $on ? 'queue_transactional_email' : 'send_transactional_email' ];
+        $queue = new ReflectionProperty( 'WC_Emails', 'deferred_queue' );
+        $queue->setAccessible( true );
+        $queue->setValue( null, $on ? wc_get_container()->get( \Automattic\WooCommerce\Internal\Email\DeferredEmailQueue::class ) : null );
+        foreach( array_keys( $GLOBALS['wp_filter'] ) as $hook ) {
+            if( has_action( $hook, $from ) === false ) continue;
+            remove_action( $hook, $from, 10 );
+            add_action( $hook, $to, 10, 10 );
+        }
+    }
+
+    /** Run what defer() put off, as the background queue would. */
+    public static function run_deferred() {
+        wc_get_container()->get( \Automattic\WooCommerce\Internal\Email\DeferredEmailQueue::class )->dispatch();
+        foreach( as_get_scheduled_actions( [ 'hook' => 'woocommerce_send_queued_transactional_email', 'status' => 'pending', 'per_page' => 50, 'order' => 'ASC' ] ) as $id => $job ) {
+            as_unschedule_action( $job->get_hook(), $job->get_args(), $job->get_group() );
+            do_action_ref_array( $job->get_hook(), array_values( $job->get_args() ) );
+        }
+    }
+
+    /** The emails sent while this ran, by id. */
+    public static function sends( $do ) {
+        self::$sent = [];
+        $do();
+        self::end_request();
+        self::run_deferred();
+        $ids = array_column( self::$sent, 'id' );
+        sort( $ids );
+        return $ids;
+    }
+
     /** What happens when the checkout request ends. */
     public static function end_request() {
         if( class_exists( '\MightyShield\Includes\review_email' ) && method_exists( '\MightyShield\Includes\review_email', 'end_of_request' ) ) {
@@ -721,6 +755,87 @@ $checks = [
             $c::decide( $o, 'approve' );
             $c::same( $when . ' approved', $to, $c::status( $o ) );
         }
+    },
+
+    // Approving is when WooCommerce's own emails go out, once each, and nobody
+    // is told a second time what they already know.
+    'approve-emails' => function() use ( $c ) {
+        $approve = function( $o ) use ( $c ) { return $c::sends( function() use ( $c, $o ) { $c::decide( $o, 'approve' ); } ); };
+        $move    = function( $o, $to ) { wc_get_order( $o->get_id() )->update_status( $to ); };
+        // Only what an unheld order sends when it is cancelled is expected of a held one.
+        $o = $c::parcel();
+        $o->payment_complete();
+        $cancelled = $c::sends( function() use ( $o, $move ) { $move( $o, 'cancelled' ); } );
+        $c::same( 'WooCommerce tells staff', true, in_array( 'cancelled_order', $cancelled, true ) );
+
+        foreach( [ 'at once', 'deferred' ] as $how ) {
+            $c::defer( $how === 'deferred' );
+            try {
+                $o = $c::parcel();
+                response::hold_paid( $o, 'Check.' );
+                $o->payment_complete();
+                $c::same( $how . ', paid', [ 'customer_processing_order', 'new_order' ], $approve( $o ) );
+                $c::same( $how . ', paid, status', 'processing', $c::status( $o ) );
+
+                WC()->payment_gateways()->payment_gateways()['bacs']->instructions = 'Pay the check bank.';
+                $o = $c::order( 'bacs' );
+                response::hold_paid( $o, 'Check.' );
+                $move( $o, 'on-hold' );
+                $c::same( $how . ', bank transfer', [ 'customer_on_hold_order', 'new_order' ], $approve( $o ) );
+                $body = implode( '', array_column( array_filter( $c::$sent, function( $m ) { return $m['id'] === 'customer_on_hold_order'; } ), 'body' ) );
+                $c::same( $how . ', bank transfer, how to pay', true, strpos( $body, 'Pay the check bank.' ) !== false );
+
+                $o = $c::order();
+                response::hold_paid( $o, 'Check.' );
+                $o->payment_complete();
+                $c::same( $how . ', completed', [ 'customer_completed_order', 'new_order' ], $approve( $o ) );
+
+                $o = $c::order();
+                $c::hold_unpaid( $o );
+                $c::same( $how . ', unpaid', [], $approve( $o ) );
+
+                // Held late: the customer had their email before the hold.
+                foreach( [ [ 'parcel', [ 'new_order' ] ], [ 'order', [] ] ] as list( $kind, $expected ) ) {
+                    $o = $c::$kind();
+                    $c::sends( function() use ( $o ) { $o->payment_complete(); } );
+                    response::hold_paid( wc_get_order( $o->get_id() ), 'Check.' );
+                    $c::same( $how . ', late ' . $kind, $expected, $approve( $o ) );
+                }
+
+                // That was about one approval, not about the order for ever.
+                $o = $c::parcel();
+                $c::sends( function() use ( $o ) { $o->payment_complete(); } );
+                $move( $o, 'needs-review' );
+                $approve( $o );
+                $move( $o, 'on-hold' );
+                $c::same( $how . ', moved again later', [ 'customer_processing_order' ], $c::sends( function() use ( $o, $move ) { $move( $o, 'processing' ); } ) );
+
+                foreach( [ 'cancelled', 'denied' ] as $end ) {
+                    $o = $c::parcel();
+                    response::hold_paid( $o, 'Check.' );
+                    $o->payment_complete();
+                    $c::same( $how . ', ' . $end, $cancelled, $c::sends( function() use ( $c, $o, $end, $move ) {
+                        if( $end === 'denied' ) $c::decide( $o, 'block' ); else $move( $o, 'cancelled' );
+                    } ) );
+                }
+            } finally {
+                $c::defer( false );
+            }
+        }
+    },
+
+    // Taking reserved money makes most gateways record the payment at once,
+    // in the middle of the approval.
+    'approve-emails-on-capture' => function() use ( $c ) {
+        $o = $c::parcel();
+        $o->update_meta_data( '_mshield_hold', 'authorized' );
+        $o->save();
+        wc_get_order( $o->get_id() )->update_status( 'on-hold' );
+        $c::same( 'emails', [ 'customer_processing_order', 'new_order' ], $c::sends( function() use ( $o ) {
+            response::deciding( true );
+            wc_get_order( $o->get_id() )->payment_complete( 'captured' );
+            response::deciding( false );
+        } ) );
     },
 
     // The bank refused the card, then the customer paid with another one.

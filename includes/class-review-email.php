@@ -78,6 +78,19 @@ class review_email {
     private static $sending = false;
 
     /**
+     * WooCommerce's emails for a held order that moves on, by the status it
+     * moves to. The same ones an order that was never held would have sent.
+     *
+     * @since   3.2.0
+     */
+    private const ON_THE_WAY_OUT = [
+        'processing' => [ 'WC_Email_New_Order', 'WC_Email_Customer_Processing_Order' ],
+        'completed'  => [ 'WC_Email_New_Order' ],
+        'on-hold'    => [ 'WC_Email_New_Order', 'WC_Email_Customer_On_Hold_Order' ],
+        'cancelled'  => [ 'WC_Email_Cancelled_Order', 'WC_Email_Customer_Cancelled_Order' ],
+    ];
+
+    /**
      * Register the hooks.
      *
      * @since   3.2.0
@@ -91,6 +104,11 @@ class review_email {
         add_action( 'woocommerce_order_status_' . hold::STATUS, [ __CLASS__, 'request' ], 9999 );
 
         add_filter( 'woocommerce_email_enabled_new_order', [ __CLASS__, 'allow_new_order' ], 9999, 2 );
+        add_filter( 'woocommerce_email_actions', [ __CLASS__, 'add_actions' ] );
+        foreach( array_keys( self::ON_THE_WAY_OUT ) as $to ) {
+            add_action( 'woocommerce_order_status_' . hold::STATUS . '_to_' . $to . '_notification', [ __CLASS__, 'announce' ] );
+        }
+        add_filter( 'woocommerce_email_enabled_customer_completed_order', [ __CLASS__, 'allow_completed' ], 9999, 2 );
         add_action( 'shutdown', [ __CLASS__, 'end_of_request' ], 0 );
         add_action( self::HOOK, [ __CLASS__, 'send_waiting' ] );
 
@@ -295,13 +313,15 @@ class review_email {
 
         if( ! $enabled || ! $order instanceof \WC_Order ) return $enabled;
 
-        // Read again. An order held after payment is put back On hold from
-        // inside its move to Processing, and WooCommerce then carries on with
-        // the copy it had before that happened.
+        // Read again: a gateway can carry on with a copy of the order from
+        // before it was held.
         $fresh = wc_get_order( $order->get_id() );
 
         if( ! $fresh instanceof \WC_Order ) return $enabled;
-        if( response::is_held( $fresh ) ) return false;
+
+        // Taking reserved money records the payment, which sends this email,
+        // before the approval that asked for it is written down.
+        if( ! response::is_deciding() && response::is_held( $fresh ) ) return false;
 
         return self::$sending || ! self::must_wait( $fresh );
 
@@ -405,17 +425,92 @@ class review_email {
     public static function send_waiting( $order_id ) {
 
         self::$sending = true;
-        self::trigger_new_order( $order_id );
+        self::trigger( 'WC_Email_New_Order', $order_id );
         self::$sending = false;
 
     }
 
     /**
-     * Send the New order email for an order that has just been approved.
+     * Have WooCommerce treat leaving Needs Review as something to email about,
+     * in the background if that is how the store sends its emails.
      *
-     * WooCommerce has no New order email for On hold to Processing, so without
-     * this a store that ships from that email would never hear about it. Sent
-     * even if one went out before the hold: staff have since been told to stop.
+     * @since   3.2.0
+     *
+     * @param   array   $actions
+     * @return  array
+     */
+    public static function add_actions( $actions ) {
+
+        foreach( array_keys( self::ON_THE_WAY_OUT ) as $to ) {
+            $actions[] = 'woocommerce_order_status_' . hold::STATUS . '_to_' . $to;
+        }
+
+        return $actions;
+
+    }
+
+    /**
+     * Send WooCommerce's own emails for an order that has left Needs Review.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    public static function announce( $order_id ) {
+
+        $order = wc_get_order( $order_id );
+        if( ! $order instanceof \WC_Order ) return;
+
+        $to   = substr( current_action(), \strlen( 'woocommerce_order_status_' . hold::STATUS . '_to_' ), -\strlen( '_notification' ) );
+        $back = hold::was_in( $order, $to );
+
+        // The bank transfer details are added by the gateway, which is not
+        // loaded when an order is approved.
+        WC()->payment_gateways();
+
+        foreach( self::ON_THE_WAY_OUT[ $to ] ?? [] as $email ) {
+
+            if( $email === 'WC_Email_New_Order' ) {
+
+                // Sent even if one went out before the hold: staff have been
+                // told to stop since. Not for a completed order, though, which
+                // had already shipped.
+                if( $to === 'completed' ) self::send_waiting( $order_id ); else self::send_new_order( $order_id );
+
+            } elseif( ! $back ) {
+
+                self::trigger( $email, $order_id );
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Keep the customer's Completed email back when an order returns to
+     * Completed from a review, because they had it the first time.
+     *
+     * WooCommerce sends that one for any move to Completed, so it cannot be
+     * left out of announce() like the others.
+     *
+     * @since   3.2.0
+     *
+     * @param   bool    $enabled
+     * @param   mixed   $order      WC_Order, or nothing on the settings screen.
+     * @return  bool
+     */
+    public static function allow_completed( $enabled, $order = null ) {
+
+        // Somebody resending it by hand means it.
+        if( ! $enabled || ! $order instanceof \WC_Order || ! doing_action( 'woocommerce_order_status_completed_notification' ) ) return $enabled;
+
+        return ! hold::was_in( $order, 'completed' );
+
+    }
+
+    /**
+     * Send the New order email even if this order has had one.
      *
      * @since   3.2.0
      *
@@ -430,20 +525,21 @@ class review_email {
     }
 
     /**
-     * Trigger WooCommerce's own New order email.
+     * Trigger one of WooCommerce's own emails.
      *
      * @since   3.2.0
      *
+     * @param   string  $email      Its class name.
      * @param   int     $order_id
      */
-    private static function trigger_new_order( $order_id ) {
+    private static function trigger( $email, $order_id ) {
 
         // The money has moved and an approval stands, whatever mail does.
         try {
             $emails = WC()->mailer()->get_emails();
-            if( isset( $emails['WC_Email_New_Order'] ) ) $emails['WC_Email_New_Order']->trigger( $order_id );
+            if( isset( $emails[ $email ] ) ) $emails[ $email ]->trigger( $order_id );
         } catch( \Throwable $e ) {
-            wc_get_logger()->error( 'New order email for order #' . $order_id . ' failed: ' . $e->getMessage(), [ 'source' => 'mighty-shield' ] );
+            wc_get_logger()->error( $email . ' for order #' . $order_id . ' failed: ' . $e->getMessage(), [ 'source' => 'mighty-shield' ] );
         }
 
     }

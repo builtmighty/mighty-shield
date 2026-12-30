@@ -35,6 +35,14 @@ class hold {
     private const HEADED_FOR = '_mshield_headed_for';
 
     /**
+     * Order meta: the status the order was already in when it was held, so
+     * WooCommerce's emails about that status have gone out.
+     *
+     * @since   3.2.0
+     */
+    private const WAS_IN = '_mshield_held_from';
+
+    /**
      * The ways out of Needs Review that are not a decision to ship.
      *
      * @since   3.2.0
@@ -211,10 +219,14 @@ class hold {
         } elseif( self::is_held( $order ) ) {
 
             $order->update_meta_data( self::HEADED_FOR, $stored->get_status() );
+            $order->update_meta_data( self::WAS_IN, $stored->get_status() );
 
-        } elseif( self::is_placed( $order ) && ! response::is_deciding() && response::is_held( $stored ) ) {
+        } else {
 
-            self::divert( $order, $stored );
+            // It has moved on since it was approved.
+            $order->delete_meta_data( self::WAS_IN );
+
+            if( self::is_placed( $order ) && ! response::is_deciding() && response::is_held( $stored ) ) self::divert( $order, $stored );
 
         }
 
@@ -472,6 +484,21 @@ class hold {
         // Unpaid and headed for one of these means the customer still has to
         // pay, and only Pending lets them.
         return \in_array( $to, [ 'failed', 'checkout-draft' ], true ) ? 'pending' : $to;
+
+    }
+
+    /**
+     * Whether an order was in this status before it was held.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   string      $status
+     * @return  bool
+     */
+    public static function was_in( $order, $status ) {
+
+        return (string) $order->get_meta( self::WAS_IN ) === $status;
 
     }
 

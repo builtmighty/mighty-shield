@@ -1396,10 +1396,8 @@ class order_panel {
         // the order, and it has to find an answer.
         \MightyShield\Protection\outcomes::set_manual( $order, 'clean' );
 
-        // Nobody has been told to ship yet, unless the order was already on its
-        // way out when it was held.
-        $told = $order->get_new_order_email_sent();
-        $to   = hold::release( $order, $captured );
+        // WooCommerce's own emails go out as the order moves.
+        $to = hold::release( $order, $captured );
 
         db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'flagged', 'Order #' . $order->get_id() . ' approved in review, now ' . $to );
 
@@ -1416,10 +1414,6 @@ class order_panel {
                 esc_url_raw( $order->get_checkout_payment_url() )
             ), 'success' ];
 
-        }
-
-        if( \in_array( $to, [ 'processing', 'on-hold' ], true ) || ( $to === 'completed' && ! $told ) ) {
-            review_email::send_new_order( $order->get_id() );
         }
 
         return [ sprintf(
