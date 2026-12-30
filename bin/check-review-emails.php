@@ -1564,6 +1564,23 @@ $checks = [
         $c::decide( $o, 'approve' );
         $c::same( 'still knows where it was going', 'on-hold', $c::status( $o ) );
     },
+    // A visitor's page load, while the plugin is being switched off.
+    'page-load-while-switching-off' => function() use ( $c ) {
+        $hold = '\\MightyShield\\Includes\\hold';
+        $o    = $c::order();
+        $c::hold_unpaid( $o );
+        $hold::put_back();
+        $hold::start_moving();
+        do_action( 'mshield_move_held' );
+        $c::same( 'stays put', 'on-hold', $c::status( $o ) );
+        // Another site of a network, where the activation hook does not run.
+        update_option( 'mshield_held_moved', 'off:' . ( time() - 600 ) );
+        $hold::start_moving();
+        $c::same( 'starts again later', 'running', get_option( 'mshield_held_moved' ) );
+        while( get_option( 'mshield_held_moved' ) === 'running' ) do_action( 'mshield_move_held' );
+        as_unschedule_all_actions( 'mshield_move_held' );
+        $c::same( 'back', 'needs-review', $c::status( $o ) );
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );

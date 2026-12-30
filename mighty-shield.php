@@ -171,6 +171,9 @@ function activation() {
 
     require_once MSHIELD_PATH . 'includes/class-db.php';
 
+    // Switched off and straight back on: held orders need not wait.
+    if( strpos( (string) get_option( 'mshield_held_moved', '' ), 'off:' ) === 0 ) delete_option( 'mshield_held_moved' );
+
     if( $prior ) {
         // A store with history: converge the schema the same way an update
         // does, running whatever migrations its stored version still needs.

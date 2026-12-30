@@ -693,7 +693,17 @@ class hold {
      */
     public static function start_moving() {
 
-        if( get_option( self::MOVE, false ) !== false || ! function_exists( 'as_schedule_single_action' ) ) return;
+        if( ! function_exists( 'as_schedule_single_action' ) ) return;
+
+        $state = (string) get_option( self::MOVE, '' );
+
+        // Switched off a while ago, so this is a plugin that is back on.
+        if( strpos( $state, 'off:' ) === 0 && (int) substr( $state, 4 ) < time() - 5 * MINUTE_IN_SECONDS ) {
+            delete_option( self::MOVE );
+            $state = '';
+        }
+
+        if( $state !== '' ) return;
 
         // Only one of two requests arriving together gets to add it.
         if( add_option( self::MOVE, 'running', '', true ) ) self::keep_moving();
@@ -725,6 +735,9 @@ class hold {
      * @since   3.2.0
      */
     public static function move_old() {
+
+        // A job that was already waiting when the plugin was switched off.
+        if( strpos( (string) get_option( self::MOVE, '' ), 'off:' ) === 0 ) return;
 
         $moved = 0;
 
@@ -840,7 +853,10 @@ class hold {
         global $wpdb;
 
         if( function_exists( 'as_unschedule_all_actions' ) ) as_unschedule_all_actions( self::MOVE_HOOK );
-        delete_option( self::MOVE );
+
+        // Not deleted: this plugin is still running for everybody else until
+        // the request ends, and the next page load would start moving them back.
+        update_option( self::MOVE, 'off:' . time(), true );
 
         // Whichever of the two WooCommerce keeps its orders in, and both when
         // it is keeping them in step.
