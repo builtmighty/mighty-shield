@@ -33,6 +33,13 @@ class review_email {
     private const SENT = '_mshield_review_email_sent';
 
     /**
+     * Order meta recording that the note with the review link was added.
+     *
+     * @since   3.2.0
+     */
+    private const NOTED = '_mshield_review_noted';
+
+    /**
      * The job that sends a New order email nothing else got round to sending.
      *
      * While it is scheduled, that order's email is waiting; there is no other
@@ -125,6 +132,9 @@ class review_email {
         $order = wc_get_order( $order_id );
 
         if( ! $order instanceof \WC_Order || ! response::is_held( $order ) ) return;
+
+        self::add_note( $order );
+
         if( (string) $order->get_meta( self::SENT ) !== '' ) return;
 
         // An attack is a hundred held orders in ten minutes. After so many in
@@ -152,6 +162,31 @@ class review_email {
             $order->update_meta_data( self::SENT, gmdate( 'Y-m-d H:i:s' ) );
             $order->save_meta_data();
         }
+
+    }
+
+    /**
+     * Put the way to the review page on the order itself.
+     *
+     * The WooCommerce app shows private notes and nothing else a plugin can
+     * add, so for somebody working from the app this is the only pointer.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     */
+    private static function add_note( $order ) {
+
+        if( (string) $order->get_meta( self::NOTED ) !== '' ) return;
+
+        $order->add_order_note( sprintf(
+            /* translators: %s: link to the review page. */
+            __( 'MightyShield: do not ship this order yet. Approve or deny it here: %s', 'mighty-shield' ),
+            \MightyShield\Admin\fraud_review::order_url( $order )
+        ) );
+
+        $order->update_meta_data( self::NOTED, 'yes' );
+        $order->save_meta_data();
 
     }
 

@@ -781,6 +781,10 @@ function load() {
     add_action( 'woocommerce_order_status_processing', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
     add_action( 'woocommerce_order_status_completed', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
 
+    // The WooCommerce app and other API users, stopped before the change
+    // rather than after it.
+    add_filter( 'woocommerce_rest_pre_insert_shop_order_object', [ '\MightyShield\Includes\response', 'refuse_held_update' ], 10, 3 );
+
     // What staff are emailed about a held order. Beside the hold for the same
     // reason: an order that is held stays held with protection switched off.
     \MightyShield\Includes\review_email::register();

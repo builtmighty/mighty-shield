@@ -1096,6 +1096,52 @@ class response {
     }
 
     /**
+     * Refuse to move a held order on through the WooCommerce API.
+     *
+     * The WooCommerce app, shipping software and automations all change orders
+     * this way. hold_after_payment() would put the order back, but only after
+     * the gateway had captured the card, WooCommerce had set a paid date and
+     * the customer had been told their order was on its way. Refused here,
+     * nothing has been saved, and the message says where to decide.
+     *
+     * Anything else about the order can still be edited, and it can still be
+     * cancelled or refunded.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order|\WP_Error     $order      With the request's changes on it, unsaved.
+     * @param   \WP_REST_Request        $request
+     * @param   bool                    $creating
+     * @return  \WC_Order|\WP_Error
+     */
+    public static function refuse_held_update( $order, $request, $creating = false ) {
+
+        if( $creating || ! $order instanceof \WC_Order ) return $order;
+
+        $moves_on = \in_array( $request['status'], [ 'processing', 'completed' ], true ) || true === $request['set_paid'];
+
+        if( ! $moves_on ) return $order;
+
+        // Read again: $order already carries any meta this request sends, so
+        // asking it would let the request clear its own hold.
+        $stored = wc_get_order( $order->get_id() );
+
+        if( ! $stored instanceof \WC_Order || ! self::is_held( $stored ) ) return $order;
+
+        return new \WP_Error(
+            'mshield_order_held',
+            sprintf(
+                /* translators: 1: order number, 2: link to the review page. */
+                __( 'Order #%1$s is on hold for suspected fraud, so its status was not changed. Approve or deny it here first: %2$s', 'mighty-shield' ),
+                $stored->get_order_number(),
+                \MightyShield\Admin\fraud_review::order_url( $stored )
+            ),
+            [ 'status' => 409 ]
+        );
+
+    }
+
+    /**
      * Whether anything tripped that is worth a human's time.
      *
      * The informational signals -- first_order at 5 -- exist so the rating can

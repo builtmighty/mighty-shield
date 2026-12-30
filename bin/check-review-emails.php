@@ -160,6 +160,17 @@ class mshield_email_check {
         self::options( $options );
     }
 
+    /** What the WooCommerce app does: a PUT to wc/v3, as a store manager. */
+    public static function api( $order, $body, $path = '', $method = 'PUT' ) {
+        $request = new WP_REST_Request( $method, '/wc/v3/orders/' . ( $path !== '' ? $path : $order->get_id() ) );
+        $request->set_body_params( $body );
+        $admins = get_users( [ 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ] );
+        wp_set_current_user( (int) $admins[0] );
+        $response = rest_do_request( $request );
+        wp_set_current_user( 0 );
+        return $response;
+    }
+
     /** Every order rates High and is held after payment. */
     public static function rated_low() {
         self::options( [
@@ -539,6 +550,72 @@ $checks = [
         $email->enabled = $was;
         $c::emails( 0, 0 );
         $c::same( 'rating alerts', 1, $c::count( 'plain' ) );
+    },
+
+    'app-refused' => function() use ( $c ) {
+        foreach( [ 'hold_unpaid', 'hold_authorized' ] as $hold ) {
+            foreach( [ [ 'status' => 'processing' ], [ 'status' => 'completed' ], [ 'set_paid' => true ],
+                [ 'status' => 'completed', 'meta_data' => [ [ 'key' => '_mshield_review', 'value' => 'clean' ] ] ] ] as $body ) {
+                $o    = $c::order( $hold === 'hold_authorized' ? 'stripe' : 'bacs' );
+                $c::$hold( $o );
+                $sent = count( $c::$sent );
+                $r    = $c::api( $o, $body );
+                $when = $hold . ' ' . wp_json_encode( $body );
+                $c::same( $when . ' response', 409, $r->get_status() );
+                $c::same( $when . ' has the link', true, strpos( (string) ( $r->get_data()['message'] ?? '' ), 'order_id=' . $o->get_id() ) !== false );
+                $f = wc_get_order( $o->get_id() );
+                $c::same( $when . ' status', 'on-hold', $f->get_status() );
+                $c::same( $when . ' paid date', null, $f->get_date_paid() );
+                $c::same( $when . ' review', '', (string) $f->get_meta( '_mshield_review' ) );
+                $c::same( $when . ' emails sent', 0, count( $c::$sent ) - $sent );
+            }
+        }
+    },
+
+    'app-batch-refused' => function() use ( $c ) {
+        $held = $c::order();
+        $fine = $c::order( 'bacs' );
+        $c::hold_unpaid( $held );
+        $fine->update_status( 'on-hold' );
+        $r = $c::api( null, [ 'update' => [
+            [ 'id' => $held->get_id(), 'status' => 'completed' ],
+            [ 'id' => $fine->get_id(), 'status' => 'completed' ],
+        ] ], 'batch', 'POST' );
+        $c::same( 'held one refused', 'mshield_order_held', $r->get_data()['update'][0]['error']['code'] ?? '' );
+        $c::same( 'held one', 'on-hold', $c::status( $held ) );
+        $c::same( 'other one', 'completed', $c::status( $fine ) );
+    },
+
+    'app-allowed' => function() use ( $c ) {
+        $o = $c::order();
+        $c::hold_unpaid( $o );
+        $c::same( 'address edit', 200, $c::api( $o, [ 'billing' => [ 'city' => 'Austin' ] ] )->get_status() );
+        $c::same( 'note', 201, $c::api( $o, [ 'note' => 'Called them.' ], $o->get_id() . '/notes', 'POST' )->get_status() );
+        $c::same( 'cancel', 200, $c::api( $o, [ 'status' => 'cancelled' ] )->get_status() );
+        $c::same( 'status', 'cancelled', $c::status( $o ) );
+
+        $p = $c::order();
+        $c::same( 'an order nobody held', 200, $c::api( $p, [ 'status' => 'processing', 'set_paid' => true ] )->get_status() );
+        $c::same( 'its status', 'processing', $c::status( $p ) );
+
+        $q = $c::order();
+        response::hold_paid( $q, 'Check.' );
+        $q->payment_complete();
+        $c::same( 'refund', 201, $c::api( $q, [ 'amount' => '5', 'api_refund' => false ], $q->get_id() . '/refunds', 'POST' )->get_status() );
+        $c::decide( $q, 'approve' );
+        $c::same( 'complete after approval', 200, $c::api( $q, [ 'status' => 'completed' ] )->get_status() );
+        $c::same( 'final status', 'completed', $c::status( $q ) );
+    },
+
+    'note-has-link' => function() use ( $c ) {
+        $o = $c::order();
+        response::hold_paid( $o, 'Check.' );
+        $o->payment_complete();
+        wc_get_order( $o->get_id() )->update_status( 'completed' );
+        $notes = array_filter( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ), function( $n ) use ( $o ) {
+            return strpos( $n->content, 'order_id=' . $o->get_id() ) !== false && ! $n->customer_note;
+        } );
+        $c::same( 'private notes with the review link', 1, count( $notes ) );
     },
 
     'stripe-observe' => function() use ( $c ) {
