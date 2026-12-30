@@ -666,6 +666,7 @@ function load() {
     require_once MSHIELD_PATH . 'includes/gateways/class-adapter-skyverge.php';
     require_once MSHIELD_PATH . 'includes/class-gateways.php';
     require_once MSHIELD_PATH . 'includes/class-response.php';
+    require_once MSHIELD_PATH . 'includes/class-review-email.php';
     require_once MSHIELD_PATH . 'includes/class-ai-detection.php';
     require_once MSHIELD_PATH . 'includes/class-entities.php';
     require_once MSHIELD_PATH . 'includes/class-customer-standing.php';
@@ -777,6 +778,10 @@ function load() {
     add_action( 'woocommerce_payment_complete', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
     add_action( 'woocommerce_order_status_processing', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
     add_action( 'woocommerce_order_status_completed', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
+
+    // What staff are emailed about a held order. Beside the hold for the same
+    // reason: an order that is held stays held with protection switched off.
+    \MightyShield\Includes\review_email::register();
 
     // A paid order is what earns an identity its history. The recorder links
     // an order at checkout but no longer counts it; the count arrives with the

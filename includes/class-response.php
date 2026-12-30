@@ -565,8 +565,14 @@ class response {
         $order->update_meta_data( '_mshield_flagged', 'detained' );
         $order->add_order_note( $note );
 
+        $was_on_hold = $order->has_status( 'on-hold' );
+
         // update_status() saves, so no separate save() call is needed.
         $order->update_status( 'on-hold', __( 'MightyShield: detained for review.', 'mighty-shield' ) );
+
+        // A bank transfer order is On hold already, so nothing changed and
+        // the hook that asks staff to review it did not fire.
+        if( $was_on_hold ) review_email::request( $order->get_id() );
 
         delete_transient( 'mshield_ai_pending_count' );
 
@@ -948,6 +954,25 @@ class response {
         if( $hold === 'paid' || $hold === 'authorized' ) return true;
 
         return (string) $order->get_meta( '_mshield_detained' ) === 'yes';
+
+    }
+
+    /**
+     * Whether MightyShield is holding this order and nobody has decided yet.
+     *
+     * The same three questions hold_after_payment() asks before it re-holds.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    public static function is_held( $order ) {
+
+        if( (string) $order->get_meta( '_mshield_review' ) !== '' ) return false;
+        if( (string) $order->get_meta( '_mshield_ai_decision' ) !== '' ) return false;
+
+        return self::awaiting_review( $order );
 
     }
 
