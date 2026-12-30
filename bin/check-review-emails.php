@@ -952,6 +952,64 @@ $checks = [
         }
     },
 
+    // Without the plugin WooCommerce does not know the status and leaves the
+    // order out of its lists, so none may be left in it.
+    'switched-off-and-on' => function() use ( $c ) {
+        $hold    = '\\MightyShield\\Includes\\hold';
+        $restart = function() use ( $hold ) {
+            delete_option( 'mshield_held_moved' );
+            $hold::start_moving();
+            while( get_option( 'mshield_held_moved' ) === 'running' ) do_action( 'mshield_move_held' );
+            as_unschedule_all_actions( 'mshield_move_held' );
+        };
+        $make = [
+            // how it is held, where Approve sends it once it is back
+            'paid'            => [ function() use ( $c ) { $o = $c::parcel(); response::hold_paid( $o, 'Check.' ); $o->payment_complete(); return $o; }, 'processing' ],
+            'before payment'  => [ function() use ( $c ) { $o = $c::order(); $c::hold_unpaid( $o ); return $o; }, 'pending' ],
+            'by hand'         => [ function() use ( $c ) { $o = $c::order( 'bacs' ); $o->update_status( 'on-hold' ); wc_get_order( $o->get_id() )->update_status( 'needs-review', '', true ); return $o; }, 'on-hold' ],
+            'created in it'   => [ function() use ( $c ) { $o = wc_create_order( [ 'status' => 'needs-review' ] ); $c::$orders[] = $o->get_id(); return $o; }, 'pending' ],
+            'by hand, again'  => [ function() use ( $c ) { $o = $c::parcel(); $o->update_status( 'processing' ); $f = wc_get_order( $o->get_id() ); $f->update_status( 'needs-review' ); $c::decide( $o, 'approve' ); wc_get_order( $o->get_id() )->update_status( 'needs-review' ); return $o; }, 'processing' ],
+        ];
+        $orders = array_map( function( $m ) { return $m[0](); }, $make );
+        $decided  = $make['by hand'][0]();
+        $ordinary = $c::order( 'bacs' );
+        $ordinary->update_status( 'on-hold' );
+        $c::end_request();
+        $c::$sent = [];
+        update_option( 'mshield_held_moved', 'running' );
+        $hold::keep_moving();
+
+        $fired = $c::fired( function() use ( $hold ) { $hold::put_back(); } );
+        $c::same( 'jobs left', false, as_next_scheduled_action( 'mshield_move_held' ) );
+        $c::same( 'none left behind', [], wc_get_orders( [ 'status' => 'needs-review', 'limit' => -1, 'return' => 'ids' ] ) );
+        foreach( $orders as $kind => $o ) {
+            $c::same( $kind . ' is On hold', 'on-hold', $c::status( $o ) );
+            $c::same( $kind . ' note', true, strpos( wc_get_order_notes( [ 'order_id' => $o->get_id() ] )[0]->content, 'On hold' ) !== false );
+        }
+
+        // While it was off, an older version approved one.
+        $f = wc_get_order( $decided->get_id() );
+        $f->update_meta_data( '_mshield_review', 'clean' );
+        $f->update_meta_data( '_mshield_review_at', '2027-01-01 00:00:00' );
+        $f->save();
+
+        $fired = array_merge( $fired, $c::fired( $restart ) );
+        $c::same( 'status hooks', [], $fired );
+        $c::same( 'emails', [], array_column( $c::$sent, 'id' ) );
+        $c::same( 'decided meanwhile', 'on-hold', $c::status( $decided ) );
+        $c::same( 'ordinary transfer', 'on-hold', $c::status( $ordinary ) );
+        foreach( $orders as $kind => $o ) {
+            $c::same( $kind . ' is back', 'needs-review', $c::status( $o ) );
+            $c::decide( $o, 'approve' );
+            $c::same( $kind . ' approved', $make[ $kind ][1], $c::status( $o ) );
+        }
+
+        // Approved orders stay approved the next time round.
+        $hold::put_back();
+        $restart();
+        $c::same( 'approved, then off and on', 'on-hold', $c::status( $orders['by hand'] ) );
+    },
+
     // The bank refused the card, then the customer paid with another one.
     'held-on-second-try' => function() use ( $c ) {
         $o = $c::order( 'stripe' );

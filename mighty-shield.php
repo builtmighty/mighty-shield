@@ -589,12 +589,39 @@ function maybe_upgrade() {
 }
 
 /**
+ * Put this site's held orders back On hold.
+ *
+ * @since   3.2.0
+ */
+function put_held_orders_back() {
+
+    // Neither is there when WooCommerce is off, or was never set up here, and
+    // then there are no orders to put back.
+    if( ! class_exists( '\MightyShield\Includes\hold', false ) || ! get_option( 'woocommerce_db_version' ) ) return;
+
+    \MightyShield\Includes\hold::put_back();
+
+}
+
+/**
  * On deactivation.
  *
  * @since   1.0.0
  */
 register_deactivation_hook( __FILE__, '\MightyShield\deactivation' );
-function deactivation() {
+function deactivation( $network_wide = false ) {
+
+    // Held orders first, while the plugin can still name their status. On a
+    // network this hook runs on the main site only, whichever sites have them.
+    if( is_multisite() && $network_wide ) {
+        foreach( get_sites( [ 'fields' => 'ids', 'number' => 0 ] ) as $blog_id ) {
+            switch_to_blog( $blog_id );
+            put_held_orders_back();
+            restore_current_blog();
+        }
+    } else {
+        put_held_orders_back();
+    }
 
     // Clear scheduled cron events.
     wp_clear_scheduled_hook( 'mshield_daily_cleanup' );

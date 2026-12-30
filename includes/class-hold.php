@@ -70,6 +70,14 @@ class hold {
     private const MOVE = 'mshield_held_moved';
 
     /**
+     * Order meta: put back On hold because the plugin was being deactivated,
+     * and when it had last been reviewed by then.
+     *
+     * @since   3.2.0
+     */
+    private const PUT_BACK = '_mshield_put_back';
+
+    /**
      * How many orders one job moves.
      *
      * @since   3.2.0
@@ -622,9 +630,15 @@ class hold {
             $order = wc_get_order( $id );
             if( ! $order instanceof \WC_Order || ! self::is_old_hold( $order ) ) continue;
 
-            // Held before payment, so nobody has been asked for the money yet.
-            $order->update_meta_data( self::HEADED_FOR, response::is_detained( $order ) ? 'pending' : 'on-hold' );
-            $order->update_meta_data( self::WAS_IN, 'on-hold' );
+            // One put back by put_back() still knows where it was going, or
+            // never did.
+            if( (string) $order->get_meta( self::PUT_BACK ) === '' ) {
+                // Held before payment: nobody has been asked for the money yet.
+                $order->update_meta_data( self::HEADED_FOR, response::is_detained( $order ) ? 'pending' : 'on-hold' );
+                $order->update_meta_data( self::WAS_IN, 'on-hold' );
+            }
+
+            $order->delete_meta_data( self::PUT_BACK );
 
             if( self::rename( $order, self::STATUS, __( 'MightyShield: moved from On hold to Needs Review, which is where held orders are kept now. It is still waiting for a decision.', 'mighty-shield' ) ) ) $moved++;
 
@@ -649,12 +663,17 @@ class hold {
 
         $ids = [];
 
-        foreach( [ [ '_mshield_detained', 'yes' ], [ '_mshield_hold', 'paid' ], [ '_mshield_hold', 'authorized' ] ] as list( $key, $value ) ) {
+        foreach( [
+            [ 'key' => '_mshield_detained', 'value' => 'yes' ],
+            [ 'key' => '_mshield_hold', 'value' => 'paid' ],
+            [ 'key' => '_mshield_hold', 'value' => 'authorized' ],
+            [ 'key' => self::PUT_BACK, 'compare' => 'EXISTS' ],
+        ] as $clause ) {
             $ids = array_merge( $ids, (array) wc_get_orders( [
                 'status'     => 'on-hold',
                 'limit'      => -1,
                 'return'     => 'ids',
-                'meta_query' => [ [ 'key' => $key, 'value' => $value ] ], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- a background job, not a request
+                'meta_query' => [ $clause ], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- a background job, not a request
             ] ) );
         }
 
@@ -675,12 +694,141 @@ class hold {
      */
     private static function is_old_hold( $order ) {
 
-        if( $order->get_status() !== 'on-hold' || ! response::is_marked( $order ) ) return false;
+        if( $order->get_status() !== 'on-hold' ) return false;
+
+        // Put back by put_back(), unless somebody has reviewed it since: an
+        // older version can be running in between.
+        $put_back = (string) $order->get_meta( self::PUT_BACK );
+        if( $put_back !== '' ) return $put_back === self::last_reviewed( $order );
+
+        if( ! response::is_marked( $order ) ) return false;
 
         // Approving a reserved payment took the money and left the mark, so
         // this one was approved, and put On hold since for some other reason.
         return ! ( (string) $order->get_meta( '_mshield_review' ) !== '' && $order->get_date_paid()
             && (string) $order->get_meta( '_mshield_hold' ) === 'authorized' );
+
+    }
+
+    /**
+     * Put every held order back On hold, because the plugin is going away.
+     *
+     * WooCommerce leaves an order out of its lists when nothing registers its
+     * status, so a paid order waiting for review would vanish. All of them,
+     * now: nothing of this plugin's runs after this request. Activating it
+     * again moves the undecided ones back.
+     *
+     * Straight to the database, unlike everything else here. Saving an order
+     * takes WooCommerce about 60 milliseconds, so an attack that left two
+     * thousand held would take two minutes, and a host that gave up halfway
+     * would lose the rest from sight.
+     *
+     * @since   3.2.0
+     */
+    public static function put_back() {
+
+        global $wpdb;
+
+        if( function_exists( 'as_unschedule_all_actions' ) ) as_unschedule_all_actions( self::MOVE_HOOK );
+        delete_option( self::MOVE );
+
+        $ids = array_map( 'intval', (array) wc_get_orders( [ 'status' => self::STATUS, 'limit' => -1, 'return' => 'ids' ] ) );
+        if( empty( $ids ) ) return;
+
+        self::note_put_back( $ids );
+
+        // Whichever of the two WooCommerce keeps its orders in, and both when
+        // it is keeping them in step.
+        $stores = [ [ $wpdb->posts, 'ID', 'post_status', 'post_type', $wpdb->postmeta, 'post_id' ] ];
+        $orders = $wpdb->prefix . 'wc_orders';
+
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- table and column names from the lists above, see the docblock for why
+        if( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $orders ) ) ) === $orders ) {
+            $stores[] = [ $orders, 'id', 'status', 'type', $orders . '_meta', 'order_id' ];
+        }
+
+        foreach( $stores as list( $table, $id, $status, $type, $meta, $owner ) ) {
+
+            // The marks that bring them back go on first. If this stops
+            // anywhere, an order is either still held or properly put back.
+            $wpdb->query( $wpdb->prepare(
+                "DELETE m FROM {$meta} m JOIN {$table} o ON o.{$id} = m.{$owner} WHERE o.{$status} = %s AND o.{$type} = 'shop_order' AND m.meta_key = %s",
+                'wc-' . self::STATUS, self::PUT_BACK
+            ) );
+
+            // The same words as last_reviewed().
+            $wpdb->query( $wpdb->prepare(
+                "INSERT INTO {$meta} ( {$owner}, meta_key, meta_value )
+                 SELECT o.{$id}, %s, CONCAT( 'reviewed:', COALESCE( MAX( v.meta_value ), '' ), ':', COALESCE( MAX( w.meta_value ), '' ) )
+                   FROM {$table} o
+              LEFT JOIN {$meta} v ON v.{$owner} = o.{$id} AND v.meta_key = '_mshield_review'
+              LEFT JOIN {$meta} w ON w.{$owner} = o.{$id} AND w.meta_key = '_mshield_review_at'
+                  WHERE o.{$status} = %s AND o.{$type} = 'shop_order'
+               GROUP BY o.{$id}",
+                self::PUT_BACK, 'wc-' . self::STATUS
+            ) );
+
+            $wpdb->query( $wpdb->prepare(
+                "UPDATE {$table} SET {$status} = 'wc-on-hold' WHERE {$status} = %s AND {$type} = 'shop_order'",
+                'wc-' . self::STATUS
+            ) );
+
+        }
+
+        // WooCommerce Analytics keeps a status of its own.
+        $stats = $wpdb->prefix . 'wc_order_stats';
+
+        if( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $stats ) ) ) === $stats ) {
+            $wpdb->query( $wpdb->prepare( "UPDATE {$stats} SET status = 'wc-on-hold' WHERE status = %s", 'wc-' . self::STATUS ) );
+        }
+        // phpcs:enable
+
+        // Orders and their counts are cached in more places than can be named
+        // from here, and a stale copy would still say Needs Review.
+        wp_cache_flush();
+        delete_transient( 'mshield_ai_pending_count' );
+
+    }
+
+    /**
+     * Leave a private note on orders that are being put back On hold.
+     *
+     * @since   3.2.0
+     *
+     * @param   int[]   $ids
+     */
+    private static function note_put_back( $ids ) {
+
+        global $wpdb;
+
+        $note = __( 'MightyShield: put back On hold, because MightyShield was deactivated. This order was still waiting for a decision, so check it before you ship it.', 'mighty-shield' );
+
+        foreach( array_chunk( $ids, 500 ) as $some ) {
+
+            $rows = [];
+
+            foreach( $some as $id ) {
+                $rows[] = $wpdb->prepare( "( %d, 'WooCommerce', %s, %s, %s, '1', 'WooCommerce', 'order_note' )", $id, current_time( 'mysql' ), current_time( 'mysql', true ), $note );
+            }
+
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- every row prepared above
+            $wpdb->query( "INSERT INTO {$wpdb->comments} ( comment_post_ID, comment_author, comment_date, comment_date_gmt, comment_content, comment_approved, comment_agent, comment_type ) VALUES " . implode( ', ', $rows ) );
+
+        }
+
+    }
+
+    /**
+     * When an order was last reviewed, in a form that is never empty.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  string
+     */
+    private static function last_reviewed( $order ) {
+
+        return 'reviewed:' . $order->get_meta( '_mshield_review' ) . ':' . $order->get_meta( '_mshield_review_at' );
 
     }
 
