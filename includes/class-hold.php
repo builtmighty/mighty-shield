@@ -739,7 +739,10 @@ class hold {
             // never did.
             if( (string) $order->get_meta( self::PUT_BACK ) === '' ) {
                 // Held before payment: nobody has been asked for the money yet.
-                $order->update_meta_data( self::HEADED_FOR, response::is_detained( $order ) ? 'pending' : 'on-hold' );
+                // Cash on delivery is packed first and paid at the door, so it
+                // never waits On hold for money.
+                $to = $order->get_payment_method() === 'cod' ? 'processing' : 'on-hold';
+                $order->update_meta_data( self::HEADED_FOR, response::is_detained( $order ) ? 'pending' : $to );
                 $order->update_meta_data( self::WAS_IN, 'on-hold' );
             }
 

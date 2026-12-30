@@ -1043,6 +1043,7 @@ $checks = [
             'reserved'          => [ [ 'hold' => 'authorized' ], 'stripe', false, true, null ],
             'paid'              => [ [ 'hold' => 'paid' ], 'card', true, true, 'completed' ],
             'bank transfer'     => [ [ 'hold' => 'paid' ], 'bacs', false, true, 'on-hold' ],
+            'cash on delivery'  => [ [ 'hold' => 'paid' ], 'cod', false, true, 'processing' ],
             'verdict, no action' => [ [ 'hold' => 'paid', 'review' => 'fraud' ], 'card', true, true, null ],
             'let go, unpaid'    => [ [ 'detained' => 'released', 'review' => 'clean' ], 'bacs', false, false, null ],
             'approved'          => [ [ 'hold' => 'released', 'review' => 'clean' ], 'bacs', false, false, null ],
