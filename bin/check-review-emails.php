@@ -118,6 +118,18 @@ class mshield_email_check {
         return $order;
     }
 
+    /**
+     * An order that goes to Processing when it is paid: something to ship, and
+     * not cash on delivery, which WooCommerce takes straight to Completed.
+     */
+    public static function parcel() {
+        $order = self::order( 'card' );
+        $order->add_product( wc_get_product( self::shelf()[0] ) );
+        $order->calculate_totals();
+        $order->save();
+        return $order;
+    }
+
     /** Hold before payment, the way the block checkout does it. */
     public static function hold_unpaid( $order ) {
         response::detain_store_api( $order, 'Check.' );
@@ -339,7 +351,7 @@ $checks = [
         $o = $c::order();
         $c::hold_unpaid( $o );
         $c::end_request();
-        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::same( 'status', 'needs-review', $c::status( $o ) );
         $c::emails( 0, 1 );
     },
 
@@ -355,7 +367,7 @@ $checks = [
         response::hold_paid( $o, 'Check.' );
         $o->payment_complete();
         $c::end_request();
-        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::same( 'status', 'needs-review', $c::status( $o ) );
         $c::emails( 0, 1 );
     },
 
@@ -372,7 +384,7 @@ $checks = [
         $o->payment_complete();
         $c::end_request();
         response::hold_paid( wc_get_order( $o->get_id() ), 'Check.' );
-        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::same( 'status', 'needs-review', $c::status( $o ) );
         $c::emails( 1, 1 );
         $c::same( 'says stop', true, stripos( $c::subject( 'mshield_review_order' ), 'do not ship' ) !== false );
     },
@@ -392,7 +404,7 @@ $checks = [
     },
 
     'approve-paid' => function() use ( $c ) {
-        $o = $c::order();
+        $o = $c::parcel();
         response::hold_paid( $o, 'Check.' );
         $o->payment_complete();
         $c::end_request();
@@ -403,7 +415,7 @@ $checks = [
     },
 
     'approve-late-hold' => function() use ( $c ) {
-        $o = $c::order();
+        $o = $c::parcel();
         $o->payment_complete();
         $c::end_request();
         response::hold_paid( wc_get_order( $o->get_id() ), 'Check.' );
@@ -424,15 +436,16 @@ $checks = [
         $c::emails( 1, 1, 'after payment:' );
     },
 
-    // A New order email already went out, then a hold said stop. Paying after
-    // the approval has to produce another one.
+    // A New order email already went out, then a hold said stop. Approving
+    // sends the order back to wait for its bank transfer, and says so again.
     'approve-unpaid-late' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );
         $c::hold_unpaid( $o );
         $c::decide( $o, 'approve' );
         $c::end_request();
-        $c::emails( 1, 1, 'before payment:' );
+        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::emails( 2, 1, 'before payment:' );
         wc_get_order( $o->get_id() )->payment_complete();
         $c::end_request();
         $c::emails( 2, 1, 'after payment:' );
@@ -445,7 +458,7 @@ $checks = [
         $r = $c::decide( $o, 'approve' );
         $c::end_request();
         $c::same( 'result', 'error', $r[1] );
-        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::same( 'status', 'needs-review', $c::status( $o ) );
         $c::emails( 0, 1 );
     },
 
@@ -463,7 +476,7 @@ $checks = [
         $o->payment_complete();
         $c::stripe_answers( $o, 'fail' );
         $c::end_request();
-        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::same( 'status', 'needs-review', $c::status( $o ) );
         $c::emails( 0, 1 );
     },
 
@@ -506,7 +519,7 @@ $checks = [
         $c::same( 'ai rating', '40', (string) $f->get_meta( '_mshield_ai_rating' ) );
         $c::same( 'held before payment', 'yes', $f->get_meta( '_mshield_detained' ) );
         $c::same( 'left in the queue', '', (string) $f->get_meta( '_mshield_ai_queued' ) );
-        $c::same( 'status', 'on-hold', $f->get_status() );
+        $c::same( 'status', 'needs-review', $f->get_status() );
         $c::end_request();
         $c::emails( 0, 1 );
     },
@@ -520,7 +533,7 @@ $checks = [
         $c::end_request();
         $c::emails( 0, 0, 'before the review:' );
         ai_async::run( $o->get_id() );
-        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::same( 'status', 'needs-review', $c::status( $o ) );
         $c::emails( 0, 1, 'after the review:' );
     },
 
@@ -623,7 +636,7 @@ $checks = [
                 $c::same( $when . ' response', 409, $r->get_status() );
                 $c::same( $when . ' has the link', true, strpos( (string) ( $r->get_data()['message'] ?? '' ), 'order_id=' . $o->get_id() ) !== false );
                 $f = wc_get_order( $o->get_id() );
-                $c::same( $when . ' status', 'on-hold', $f->get_status() );
+                $c::same( $when . ' status', 'needs-review', $f->get_status() );
                 $c::same( $when . ' paid date', null, $f->get_date_paid() );
                 $c::same( $when . ' review', '', (string) $f->get_meta( '_mshield_review' ) );
                 $c::same( $when . ' emails sent', 0, count( $c::$sent ) - $sent );
@@ -641,7 +654,7 @@ $checks = [
             [ 'id' => $fine->get_id(), 'status' => 'completed' ],
         ] ], 'batch', 'POST' );
         $c::same( 'held one refused', 'mshield_order_held', $r->get_data()['update'][0]['error']['code'] ?? '' );
-        $c::same( 'held one', 'on-hold', $c::status( $held ) );
+        $c::same( 'held one', 'needs-review', $c::status( $held ) );
         $c::same( 'other one', 'completed', $c::status( $fine ) );
     },
 
@@ -674,7 +687,113 @@ $checks = [
         $notes = array_filter( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ), function( $n ) use ( $o ) {
             return strpos( $n->content, 'order_id=' . $o->get_id() ) !== false && ! $n->customer_note;
         } );
-        $c::same( 'private notes with the review link', 1, count( $notes ) );
+        // One when it was held, one saying why it did not move.
+        $c::same( 'private notes with the review link', 2, count( $notes ) );
+    },
+
+    // The order is never in the status it was going to, so nothing that
+    // listens for that status hears about it.
+    'held-directly' => function() use ( $c ) {
+        $paid   = function( $o ) { response::hold_paid( $o, 'Check.' ); $o->payment_complete( 'txn' ); };
+        $moves  = function( $to ) { return function( $o ) use ( $to ) { response::hold_paid( $o, 'Check.' ); wc_get_order( $o->get_id() )->update_status( $to, 'Gateway says.' ); }; };
+        foreach( [
+            // how it is held, method, paid, where Approve sends it
+            'before payment'   => [ [ $c, 'hold_unpaid' ], 'cod', false, 'pending' ],
+            'authorized'       => [ [ $c, 'hold_authorized' ], 'stripe', false, null ],
+            'paid'             => [ $paid, 'stripe', true, 'completed' ],
+            'cash on delivery' => [ $moves( 'processing' ), 'cod', false, 'processing' ],
+            'bank transfer'    => [ $moves( 'on-hold' ), 'bacs', false, 'on-hold' ],
+        ] as $when => list( $hold, $method, $is_paid, $to ) ) {
+            $o       = $c::order( $method );
+            $c::$sent = [];
+            $fired   = $c::fired( function() use ( $hold, $o ) { $hold( $o ); } );
+            $c::end_request();
+            $f = wc_get_order( $o->get_id() );
+            $c::same( $when . ' status', 'needs-review', $f->get_status() );
+            $c::same( $when . ' status hooks', [], array_values( array_filter( $fired, function( $h ) { return strpos( $h, 'processing' ) !== false || strpos( $h, 'completed' ) !== false || strpos( $h, 'on-hold' ) !== false; } ) ) );
+            $c::same( $when . ' emails', [ 'mshield_review_order' ], array_column( $c::$sent, 'id' ) );
+            $c::same( $when . ' paid', $is_paid, (bool) $f->get_date_paid() );
+            $c::same( $when . ' completed date', null, $f->get_date_completed() );
+            $notes = implode( ' | ', wp_list_pluck( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ), 'content' ) );
+            $c::same( $when . ' notes name another status', 0, preg_match( '/to (Processing|On hold|Completed)/i', $notes ) );
+            if( $method === 'cod' && $to === 'processing' ) $c::same( $when . ' keeps the gateway note', true, strpos( $notes, 'Gateway says.' ) !== false );
+            if( $to === null ) continue;
+            $c::decide( $o, 'approve' );
+            $c::same( $when . ' approved', $to, $c::status( $o ) );
+        }
+    },
+
+    // The bank refused the card, then the customer paid with another one.
+    'held-on-second-try' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        response::hold_paid( $o, 'Check.' );
+        wc_get_order( $o->get_id() )->update_status( 'failed' );
+        $c::same( 'after the decline', 'failed', $c::status( $o ) );
+        wc_get_order( $o->get_id() )->payment_complete();
+        $c::end_request();
+        $c::same( 'after paying', 'needs-review', $c::status( $o ) );
+        $c::emails( 0, 1 );
+    },
+
+    // Some stores send paid orders to a status of their own.
+    'held-from-own-status' => function() use ( $c ) {
+        $c::shipped();
+        $own = function() { return 'shipped'; };
+        add_filter( 'woocommerce_payment_complete_order_status', $own );
+        $o = $c::order( 'stripe' );
+        response::hold_paid( $o, 'Check.' );
+        $o->payment_complete();
+        $c::same( 'status', 'needs-review', $c::status( $o ) );
+        $c::decide( $o, 'approve' );
+        $c::same( 'approved', 'shipped', $c::status( $o ) );
+        remove_filter( 'woocommerce_payment_complete_order_status', $own );
+    },
+
+    // Nobody has vouched for a held order, so it earns the customer nothing
+    // until somebody does.
+    'credited-at-approval' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        response::hold_paid( $o, 'Check.' );
+        $o->payment_complete();
+        $c::same( 'while held', '', (string) wc_get_order( $o->get_id() )->get_meta( '_mshield_paid_counted' ) );
+        $c::decide( $o, 'approve' );
+        $c::same( 'once approved', 'yes', (string) wc_get_order( $o->get_id() )->get_meta( '_mshield_paid_counted' ) );
+    },
+
+    // A slow verdict must not overrule a person, or interrupt one.
+    'late-verdict-after-approval' => function() use ( $c ) {
+        $o = $c::parcel();
+        response::hold_paid( $o, 'Check.' );
+        $o->payment_complete();
+        $c::decide( $o, 'approve' );
+        response::hold_paid( wc_get_order( $o->get_id() ), 'Late.' );
+        $c::same( 'already approved', 'processing', $c::status( $o ) );
+        $p = $c::parcel();
+        $p->payment_complete();
+        response::deciding( true );
+        response::hold_paid( wc_get_order( $p->get_id() ), 'Late.' );
+        response::deciding( false );
+        $c::same( 'being approved', 'processing', $c::status( $p ) );
+    },
+
+    // Stripe's checkout script reads the redirect from the payment details, as
+    // the gateway would have sent it, and fails in front of the shopper without.
+    'block-checkout-goes-on' => function() use ( $c ) {
+        $o      = $c::order( 'stripe' );
+        $result = new \Automattic\WooCommerce\StoreApi\Payments\PaymentResult();
+        response::detain_store_api( $o, 'Check.' );
+        response::store_api_payment_result( (object) [ 'order' => $o ], $result );
+        $c::same( 'status', 'success', $result->status );
+        $c::same( 'redirect', $o->get_checkout_order_received_url(), $result->redirect_url );
+        $c::same( 'details', [ 'result' => 'success', 'redirect' => $o->get_checkout_order_received_url() ], $result->payment_details );
+    },
+
+    // Stripe's plugin has to see a held order as it sees one On hold, and
+    // nobody else does.
+    'stripe-sees-on-hold' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        $o->update_status( 'needs-review' );
+        $c::same( 'anybody else', false, wc_get_order( $o->get_id() )->has_status( 'on-hold' ) );
     },
 
     // Needs Review has to use up what On hold uses up, and give it back.

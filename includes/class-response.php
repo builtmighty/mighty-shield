@@ -509,7 +509,7 @@ class response {
      * so clearing it and substituting our own handler is gateway-agnostic.
      *
      * IMPORTANT: the order stays "pending" here on purpose. The route chooses
-     * its branch with `if ( $this->order->needs_payment() )`, and an on-hold
+     * its branch with `if ( $this->order->needs_payment() )`, and a held
      * order reports needs_payment() === false, which routes into
      * process_without_payment() → payment_complete() → a free order. The status
      * change happens inside our payment handler, after the branch is chosen.
@@ -540,7 +540,7 @@ class response {
      * Stand in for the payment gateway on a detained Store API checkout.
      *
      * Reports success without any outbound request, and moves the order to
-     * on-hold now that the route has already committed to the payment branch.
+     * Needs Review now that the route has already committed to the payment branch.
      *
      * @since   1.9.0
      *
@@ -579,10 +579,17 @@ class response {
 
         self::mark_detained( $order, (string) $order->get_meta( '_mshield_detain_reason' ) );
 
+        $url = apply_filters( 'mshield_detained_redirect', $order->get_checkout_order_received_url(), $order );
+
         if( is_object( $result ) && method_exists( $result, 'set_redirect_url' ) ) {
-            $result->set_redirect_url(
-                apply_filters( 'mshield_detained_redirect', $order->get_checkout_order_received_url(), $order )
-            );
+            $result->set_redirect_url( $url );
+        }
+
+        // What the gateway would have answered. Stripe's checkout script reads
+        // the redirect from here, and without it showed the shopper an error
+        // on an order that had been accepted.
+        if( is_object( $result ) && method_exists( $result, 'set_payment_details' ) ) {
+            $result->set_payment_details( [ 'result' => 'success', 'redirect' => $url ] );
         }
 
         if( is_object( $result ) && method_exists( $result, 'set_status' ) ) {
@@ -615,14 +622,8 @@ class response {
         $order->update_meta_data( '_mshield_flagged', 'detained' );
         $order->add_order_note( $note );
 
-        $was_on_hold = $order->has_status( 'on-hold' );
-
         // update_status() saves, so no separate save() call is needed.
-        $order->update_status( 'on-hold', __( 'MightyShield: detained for review.', 'mighty-shield' ) );
-
-        // A bank transfer order is On hold already, so nothing changed and
-        // the hook that asks staff to review it did not fire.
-        if( $was_on_hold ) review_email::request( $order->get_id() );
+        $order->update_status( hold::STATUS, __( 'MightyShield: detained for review.', 'mighty-shield' ) );
 
         delete_transient( 'mshield_ai_pending_count' );
 
@@ -849,11 +850,12 @@ class response {
     /**
      * Reserve the funds without taking them, then hold the order.
      *
-     * The gateway is asked to authorize rather than charge, and it sets the
-     * order On-hold itself once it does. MightyShield must NOT set On-hold
-     * here: woocommerce_valid_order_statuses_for_payment is [pending, failed],
-     * so an order already On-hold gets neither a capture nor an authorization —
-     * it simply never pays.
+     * The gateway is asked to authorize rather than charge, and moves the
+     * order on itself once it does, which is when hold::before_save() sends it
+     * to Needs Review. An order still Pending must NOT be moved here:
+     * woocommerce_valid_order_statuses_for_payment is [pending, failed], so a
+     * held order gets neither a capture nor an authorization — it simply never
+     * pays.
      *
      * Approving later captures; refusing voids, with nothing to refund.
      *
@@ -878,6 +880,9 @@ class response {
         ) . ( $reason !== '' ? ' ' . $reason : '' ) );
         $order->save();
 
+        // A background review can get here after the card was reserved.
+        if( $applied ) hold::if_placed( $order->get_id() );
+
         delete_transient( 'mshield_ai_pending_count' );
 
         db::log_event(
@@ -897,10 +902,10 @@ class response {
     /**
      * Take the payment in full, then hold the order before fulfilment.
      *
-     * The status change has to wait for woocommerce_payment_complete — setting
-     * On-hold any earlier stops the payment happening at all, for the same
-     * reason as hold_authorized(). So this registers the hold and lets the
-     * charge run first.
+     * The status change has to wait for the payment — holding the order any
+     * earlier stops the payment happening at all, for the same reason as
+     * hold_authorized(). So this marks the order as due to be held, and
+     * hold::before_save() holds it when the gateway moves it.
      *
      * @since   1.9.1
      *
@@ -917,23 +922,11 @@ class response {
         $order->add_order_note( 'MightyShield: ' . __( 'Held for review after payment. The money has been taken but the order will not be fulfilled until you release it.', 'mighty-shield' ) . ( $reason !== '' ? ' ' . $reason : '' ) );
         $order->save();
 
-        // No add_action here. It used to register hold_after_payment() for
-        // this request only, which worked when the gateway confirmed payment
-        // inside the checkout request and silently did nothing when it did
-        // not: a Stripe webhook, a 3-D Secure return, a PayPal IPN all arrive
-        // in a later request where nothing was listening, so the order went to
-        // Processing and shipped with "held for review" written on it. The
-        // hook is registered at load, for every request, and reads the meta
-        // set above.
-        //
-        // Unless the payment has ALREADY been confirmed. The card verdict
-        // arrives from the processor after payment_complete() has fired the
-        // only hooks that hold, so waiting for a transition that has passed
-        // left the order in Processing with a note saying it was held. Hold
-        // it now; the function guards on status and on a reviewer's decision.
-        if( $order->is_paid() || $order->get_date_paid() ) {
-            self::hold_after_payment( $order->get_id() );
-        }
+        // The card verdict and the background review arrive after the gateway
+        // has already moved the order.
+        hold::if_placed( $order->get_id() );
+
+        delete_transient( 'mshield_ai_pending_count' );
 
         db::log_event(
             ip_utils::get_client_ip(),
@@ -957,11 +950,11 @@ class response {
     private static $deciding = false;
 
     /**
-     * Bracket a reviewer's decision so the hold hook stands aside for it.
+     * Bracket a reviewer's decision so the hold stands aside for it.
      *
      * Used by the order panel around Approve and Block. Both of those move
-     * money and then move the status, and the hold hook runs at priority 999
-     * inside those very transitions.
+     * money and then move the status, and hold::before_save() looks at every
+     * one of those changes.
      *
      * @since   3.0.0
      *
@@ -1021,9 +1014,8 @@ class response {
     }
 
     /**
-     * Whether MightyShield is holding this order and nobody has decided yet.
-     *
-     * The same three questions hold_after_payment() asks before it re-holds.
+     * Whether MightyShield is holding this order, or will as soon as it is
+     * placed, and nobody has decided yet.
      *
      * @since   3.2.0
      *
@@ -1042,82 +1034,12 @@ class response {
     }
 
     /**
-     * Put an order that is still waiting on a reviewer back On hold.
-     *
-     * Hooked on payment_complete and on the Processing and Completed
-     * transitions. It used to cover only orders held after payment, so an
-     * order held at authorization -- or detained before payment, or flagged
-     * by the card checks -- could be moved to Completed by hand and would
-     * leave the queue silently, with the authorization neither captured nor
-     * voided: money reserved on the customer's card, the order marked
-     * shipped, and nothing anywhere recording that a reviewer had looked.
-     *
-     * @since   1.9.1
-     *
-     * @param   int     $order_id
-     */
-    public static function hold_after_payment( $order_id, $unused = null, $transition = null ) {
-
-        // A reviewer is carrying out their decision right now. Approve
-        // captures the authorization first, and most gateways fire
-        // payment_complete from inside that capture -- before the panel has
-        // had any chance to record the verdict. Without this the hold would
-        // see an order still marked held with nothing decided on it yet and
-        // drag the approval straight back to On hold, in the same request
-        // that told the merchant it was done.
-        if( self::$deciding ) return;
-
-        $order = wc_get_order( $order_id );
-        if( ! $order ) return;
-
-        // A reviewer has already decided. The panel's Approve moves the order
-        // to Processing and this hook fires inside that very transition; until
-        // it checked, the approval was reverted to On hold on the spot, the
-        // panel said "approved", the queue dropped the order, and nothing
-        // could ever ship it.
-        if( (string) $order->get_meta( '_mshield_review' ) !== '' ) return;
-
-        // Its predecessor, honoured for orders decided before 2.0 upgraded.
-        if( (string) $order->get_meta( '_mshield_ai_decision' ) !== '' ) return;
-
-        if( ! self::awaiting_review( $order ) ) return;
-
-        if( $order->get_status() === 'on-hold' ) return;
-
-        // A status changed by hand is re-held too, and told why. For a
-        // moment this branch released the hold instead, reasoning that a
-        // person had looked at the order -- but WooCommerce marks a bulk
-        // edit, a REST update and a bookkeeper confirming a bank transfer as
-        // manual as well, and none of those is a review. The safe direction
-        // is to keep holding and point at the panel, where Approve releases
-        // the hold in one click and records the decision.
-        $manual = is_array( $transition ) && ! empty( $transition['manual'] );
-
-        // The authorized case gets its own sentence: the money is reserved and
-        // not taken, so completing the order by hand does not charge anybody.
-        // A merchant who is not told that will ship against a capture that
-        // never happened.
-        $held_at_auth = (string) $order->get_meta( '_mshield_hold' ) === 'authorized';
-
-        $order->update_status( 'on-hold', $manual
-            ? ( $held_at_auth
-                ? __( 'MightyShield: held for review. The card was authorized but never charged, so this order has not been paid for; approve it from the MightyShield panel on this order, or from the Fraud Review queue, to capture the payment and release it.', 'mighty-shield' )
-                : __( 'MightyShield: held for review. This order has not been reviewed; approve it from the MightyShield panel on this order, or from the Fraud Review queue, to release it.', 'mighty-shield' ) )
-            : __( 'MightyShield: held for review.', 'mighty-shield' )
-        );
-
-        delete_transient( 'mshield_ai_pending_count' );
-
-    }
-
-    /**
      * Refuse to move a held order on through the WooCommerce API.
      *
      * The WooCommerce app, shipping software and automations all change orders
-     * this way. hold_after_payment() would put the order back, but only after
-     * the gateway had captured the card, WooCommerce had set a paid date and
-     * the customer had been told their order was on its way. Refused here,
-     * nothing has been saved, and the message says where to decide.
+     * this way. hold::before_save() would keep the order where it is, but the
+     * app would be told the change went through. Refused here, nothing has been
+     * saved, and the message says where to decide.
      *
      * Anything else about the order can still be edited, and it can still be
      * cancelled or refunded.

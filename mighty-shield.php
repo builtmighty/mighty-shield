@@ -674,7 +674,7 @@ function load() {
     require_once MSHIELD_PATH . 'includes/class-entities.php';
     require_once MSHIELD_PATH . 'includes/class-customer-standing.php';
     // outcomes lives under protection/ but is needed on every request:
-    // on_paid(), credit_settled_orders() and hold_after_payment's neighbours
+    // on_paid(), credit_settled_orders() and their neighbours
     // are hooked below unconditionally, and with protection set to Disabled
     // the file was only loaded for the admin -- so every payment confirmation
     // on a Disabled store fatalled inside WP_Hook on an unknown class.
@@ -771,20 +771,12 @@ function load() {
     add_action( 'init', [ '\MightyShield\Includes\entities', 'maybe_rehash_addresses' ], 20 );
     add_action( 'mshield_daily_cleanup', [ '\MightyShield\Includes\entities', 'maybe_rehash_addresses' ] );
 
-    // The Needs Review status, for every request: an order whose status is not
-    // registered drops out of WooCommerce's lists.
+    // The Needs Review status and the holding itself, for every request. The
+    // gateway confirms payment wherever it confirms it -- in the checkout
+    // request, in a webhook, on the return from a 3-D Secure redirect -- and
+    // the hold has to be waiting in all of them. It reads the order's own
+    // meta, so it does nothing to an order that was not held.
     \MightyShield\Includes\hold::register();
-
-    // Hold-after-payment, for every request. The gateway confirms payment
-    // wherever it confirms it -- in the checkout request, in a webhook, on the
-    // return from a 3-D Secure redirect -- and the hold has to be waiting in
-    // all of them. It reads the order's own meta, so it is a no-op on any
-    // order that was not held.
-    // Three arguments: the status hooks pass the transition, whose 'manual'
-    // flag is how the hold tells a human's status change from the gateway's.
-    add_action( 'woocommerce_payment_complete', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
-    add_action( 'woocommerce_order_status_processing', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
-    add_action( 'woocommerce_order_status_completed', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
 
     // The WooCommerce app and other API users, stopped before the change
     // rather than after it.

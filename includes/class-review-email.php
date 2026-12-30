@@ -86,9 +86,8 @@ class review_email {
 
         add_filter( 'woocommerce_email_classes', [ __CLASS__, 'add_email' ] );
 
-        // Late, so everything else that reacts to On hold has finished with
+        // Late, so everything else that reacts to the hold has finished with
         // the order before it is described to somebody.
-        add_action( 'woocommerce_order_status_on-hold', [ __CLASS__, 'request' ], 9999 );
         add_action( 'woocommerce_order_status_' . hold::STATUS, [ __CLASS__, 'request' ], 9999 );
 
         add_filter( 'woocommerce_email_enabled_new_order', [ __CLASS__, 'allow_new_order' ], 9999, 2 );

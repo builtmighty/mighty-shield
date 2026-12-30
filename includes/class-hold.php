@@ -42,6 +42,17 @@ class hold {
     private const EXITS = [ 'cancelled', 'refunded', 'trash' ];
 
     /**
+     * Statuses that mean there is nothing to hold back: the order has not been
+     * placed yet, or it is over.
+     *
+     * Named this way round because a store can send its paid orders to a
+     * status of its own.
+     *
+     * @since   3.2.0
+     */
+    private const NOT_PLACED = [ 'checkout-draft', 'auto-draft', 'draft', 'pending', 'failed', 'cancelled', 'refunded', 'trash' ];
+
+    /**
      * Orders WooCommerce is recording a payment on right now.
      *
      * @since   3.2.0
@@ -78,6 +89,8 @@ class hold {
         add_action( 'woocommerce_before_order_object_save', [ __CLASS__, 'before_save' ], PHP_INT_MAX );
         add_action( 'woocommerce_pre_payment_complete', [ __CLASS__, 'payment_starts' ] );
         add_action( 'woocommerce_payment_complete', [ __CLASS__, 'payment_ends' ], PHP_INT_MAX );
+
+        add_filter( 'woocommerce_order_has_status', [ __CLASS__, 'on_hold_to_stripe' ], 10, 3 );
 
     }
 
@@ -199,7 +212,107 @@ class hold {
 
             $order->update_meta_data( self::HEADED_FOR, $stored->get_status() );
 
+        } elseif( self::is_placed( $order ) && ! response::is_deciding() && response::is_held( $stored ) ) {
+
+            self::divert( $order, $stored );
+
         }
+
+    }
+
+    /**
+     * Whether an order has got far enough for there to be something to hold.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    private static function is_placed( $order ) {
+
+        return ! \in_array( $order->get_status(), self::NOT_PLACED, true );
+
+    }
+
+    /**
+     * Send an order that is due to be held to Needs Review, instead of where
+     * the gateway was sending it.
+     *
+     * Whenever that turns out to be: in the checkout request, in a webhook, or
+     * on the way back from a 3-D Secure challenge.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order      With the change on it, unsaved.
+     * @param   \WC_Order   $stored     As it is in the database.
+     */
+    private static function divert( $order, $stored ) {
+
+        $change = self::transition( $order );
+
+        // Held before payment, so nobody has paid whatever this says, unless
+        // a payment is what is being recorded.
+        $unpaid = response::is_detained( $stored ) && ! isset( self::$paying[ $order->get_id() ] );
+
+        $order->update_meta_data( self::HEADED_FOR, $unpaid ? 'pending' : $order->get_status() );
+        $order->set_status( self::STATUS, (string) ( $change['note'] ?? '' ), ! empty( $change['manual'] ) );
+        self::undo_dates( $order, $stored );
+
+    }
+
+    /**
+     * Hold an order that has already been placed.
+     *
+     * For a verdict that arrives after the order has moved: the card check and
+     * the background review both do. One that has not been placed yet is held
+     * by before_save() when it is, because an order that leaves Pending any
+     * earlier can no longer be paid for.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    public static function if_placed( $order_id ) {
+
+        // Read again: the gateway's copy can be older than its own payment.
+        $order = wc_get_order( $order_id );
+
+        if( ! $order instanceof \WC_Order || ! self::is_placed( $order ) || self::is_held( $order ) ) return;
+
+        // A person has decided, or is deciding right now: taking the money can
+        // bring the card's verdict back in the middle of an approval.
+        if( response::is_deciding() || ! response::is_held( $order ) ) return;
+
+        $order->update_status( self::STATUS, __( 'MightyShield: held for review.', 'mighty-shield' ) );
+
+    }
+
+    /**
+     * Tell the Stripe plugin that a held order is On hold.
+     *
+     * It asks that to learn whether it has already dealt with a payment. Told
+     * no, it took a second payment when a customer resubmitted the same cart,
+     * and never recorded a bank debit that cleared days later. Only Stripe's
+     * own files get this answer: to everyone else On hold means what it says.
+     *
+     * @since   3.2.0
+     *
+     * @param   bool            $has
+     * @param   \WC_Order       $order
+     * @param   string|array    $asked
+     * @return  bool
+     */
+    public static function on_hold_to_stripe( $has, $order, $asked ) {
+
+        if( $has || ! defined( 'WC_STRIPE_PLUGIN_PATH' ) || ! self::is_held( $order ) || ! \in_array( 'on-hold', (array) $asked, true ) ) return $has;
+
+        // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- who is asking is the whole question
+        foreach( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 10 ) as $frame ) {
+            if( ( $frame['function'] ?? '' ) !== 'has_status' ) continue;
+            return strpos( wp_normalize_path( $frame['file'] ?? '' ), trailingslashit( wp_normalize_path( WC_STRIPE_PLUGIN_PATH ) ) ) === 0;
+        }
+
+        return $has;
 
     }
 
