@@ -916,7 +916,12 @@ class order_panel {
                 );
 
             if( self::is_unsure( $order ) ) {
-                return $approve . ' ' . __( 'Block cancels the order and blocks the IP. Check with your payment processor whether there is anything to refund.', 'mighty-shield' );
+
+                $first = $to === 'pending'
+                    ? __( 'Check with your payment processor first. If an earlier payment went through, do not send the customer back to pay.', 'mighty-shield' )
+                    : __( 'Check with your payment processor first, in case an earlier payment went through.', 'mighty-shield' );
+
+                return $first . ' ' . $approve . ' ' . __( 'Block cancels the order and blocks the IP. Check with your payment processor whether there is anything to refund.', 'mighty-shield' );
             }
 
             return $approve . ' ' . ( self::has_money( $order )
@@ -1391,6 +1396,9 @@ class order_panel {
 
         }
 
+        // Before the release, which may settle it.
+        $unsure = self::is_unsure( $order );
+
         // The verdict before the status. Moving to Completed asks who reviewed
         // the order, and it has to find an answer.
         \MightyShield\Protection\outcomes::set_manual( $order, 'clean' );
@@ -1406,6 +1414,14 @@ class order_panel {
             // order, and staff who had one have been told to stop since.
             $order->set_new_order_email_sent( false );
             $order->save();
+
+            if( $unsure ) {
+                return [ sprintf(
+                    /* translators: %s: checkout payment URL. */
+                    __( 'Order released. Check with your payment processor first: an earlier payment may have gone through. If it did, do not send this link. If it did not, send it to the customer to pay: %s', 'mighty-shield' ),
+                    esc_url_raw( $order->get_checkout_payment_url() )
+                ), 'success' ];
+            }
 
             return [ sprintf(
                 /* translators: %s: checkout payment URL. */

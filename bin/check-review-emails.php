@@ -2112,6 +2112,22 @@ $checks = [
         $c::same( 'an ordinary order', null, apply_filters( 'wc_stripe_process_payment_result', null, $c::order( 'stripe_cc' ), (object) [ 'id' => 'stripe_cc' ] ) );
         wp_set_current_user( 0 );
     },
+    'check-before-asking-to-pay' => function() use ( $c ) {
+        foreach( [ 'yes' => true, '' => false ] as $unsettled => $first ) {
+            $o = $c::order( 'stripe' );
+            $o->update_meta_data( '_mshield_unsettled', $unsettled );
+            $o->update_status( 'needs-review' );
+            $f = wc_get_order( $o->get_id() );
+            $c::same( 'goes back to pay', 'pending', \MightyShield\Includes\hold::destination( $f ) );
+            $said = [ 'hint' => order_panel::decision_hint( $f ), 'result' => $c::decide( $o, 'approve' )[0] ];
+            foreach( $said as $where => $text ) {
+                $c::same( "$where, check first, unsettled: '$unsettled'", $first, stripos( $text, 'check with your payment processor first' ) !== false );
+                $c::same( "$where, do not send the link, unsettled: '$unsettled'", $first, stripos( $text, 'do not send' ) !== false );
+            }
+            $c::same( 'the link is there', true, strpos( $said['result'], 'pay_for_order' ) !== false );
+            $c::same( 'released', 'pending', $c::status( $o ) );
+        }
+    },
     'pay-form-is-checked-first' => function() use ( $c ) {
         $try = function( $post, $options = [] ) use ( $c ) {
             $c::reset();
