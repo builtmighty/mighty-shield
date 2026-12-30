@@ -193,6 +193,16 @@ Fixes three network checks that had never worked and removes a blocking request 
 
 == Changelog ==
 
+= 3.2.0 =
+* Fixed: WooCommerce's "New order" email went out for orders MightyShield was holding, so stores that pack and ship from that email could ship an order suspected of fraud. It is now held back until somebody approves the order, and sent then. An order approved before payment sends it once the customer pays.
+* New: staff are emailed to review each held order, with the reason, the rating, what happened to the money, and buttons to approve or deny. It goes to whoever gets the New order email unless you choose otherwise, under WooCommerce > Settings > Emails. An order held after its New order email went out sends a "Stop, do not ship" version. After 25 in an hour you get one pointing at the queue instead.
+* New: a page for reviewing one order that fits a phone. The buttons in the email open it. You sign in and confirm there, so opening or forwarding the email never approves anything.
+* New: orders with a card check or a background AI review still running wait for it before the New order email is sent, for about ten minutes at most.
+* Changed: a held order can no longer be moved to Processing or Completed from the WooCommerce app, shipping software or anything else that uses the WooCommerce API. The change is refused with a link to the review page. Before, the card could be charged and the customer told their order was on its way before MightyShield put the order back on hold. The link is also in the order's private notes, which the app shows.
+* Changed: an order that gets a review email no longer also sends the low-rating alert.
+* Fixed: a background AI review that held an unpaid order ended its own background job partway through, which left the order in the review queue and stopped other jobs waiting behind it.
+* Fixed: Approve or Block on an order somebody else had already decided is now refused. Approving an order that had just been blocked could take it out of Cancelled.
+
 = 3.1.0 =
 * Fixed: a real customer who was refused a few times could never check out again. Every refusal counted against their email, phone and address forever, so after three they were marked as having a poor history, which got them refused again. Refusals now fade, losing half their weight every seven days, and retries within the same hour count once. A customer who was only ever refused is back to normal within a few weeks without anybody doing anything. Existing customers are converted on upgrade.
 * Fixed: Mark as Clean did not let the customer back in. It now clears their refused checkouts, the payment declines counted against their mailbox, any temporary block, and the blocklist entry made if the order was blocked in review. It also trusts them for 90 days. Marking an order as fraud ends that trust.
