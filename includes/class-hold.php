@@ -92,6 +92,13 @@ class hold {
     private static $renaming = false;
 
     /**
+     * Set once WordPress starts printing a page of the shop.
+     *
+     * @since   3.2.0
+     */
+    private static $on_a_page = false;
+
+    /**
      * Orders WooCommerce is recording a payment on right now.
      *
      * @since   3.2.0
@@ -108,6 +115,7 @@ class hold {
         // Beside WooCommerce's own, which register at 9.
         add_action( 'init', [ __CLASS__, 'register_status' ], 9 );
         add_filter( 'wc_order_statuses', [ __CLASS__, 'add_status' ] );
+        add_filter( 'template_include', [ __CLASS__, 'page_starts' ], PHP_INT_MAX );
 
         // WooCommerce does these for On hold and for no status it does not
         // know. Without them the item in a held order could be sold twice.
@@ -172,15 +180,20 @@ class hold {
      */
     public static function add_status( $statuses ) {
 
-        $out = [];
+        $out  = [];
+        $name = _x( 'Needs Review', 'Order status', 'mighty-shield' );
+
+        // A customer looking at their own order. "Needs Review" would tell a
+        // fraudster they had been caught, and worry everybody else.
+        if( self::$on_a_page && ! current_user_can( 'edit_shop_orders' ) ) $name = $statuses['wc-on-hold'] ?? _x( 'On hold', 'Order status', 'mighty-shield' );
 
         foreach( (array) $statuses as $key => $label ) {
             $out[ $key ] = $label;
-            if( $key === 'wc-on-hold' ) $out[ 'wc-' . self::STATUS ] = _x( 'Needs Review', 'Order status', 'mighty-shield' );
+            if( $key === 'wc-on-hold' ) $out[ 'wc-' . self::STATUS ] = $name;
         }
 
         // Another plugin removed On hold. The status still has to be there.
-        if( ! isset( $out[ 'wc-' . self::STATUS ] ) ) $out[ 'wc-' . self::STATUS ] = _x( 'Needs Review', 'Order status', 'mighty-shield' );
+        if( ! isset( $out[ 'wc-' . self::STATUS ] ) ) $out[ 'wc-' . self::STATUS ] = $name;
 
         return $out;
 
@@ -293,6 +306,27 @@ class hold {
             if( self::is_placed( $order ) && ! response::is_deciding() && response::is_due( $stored ) ) self::divert( $order, $stored );
 
         }
+
+    }
+
+    /**
+     * Note that a page of the shop is about to be printed.
+     *
+     * The work of a request is done by then: checkouts and returns from a bank
+     * have moved the order and written its notes, which staff read and which
+     * have to name the real status.
+     *
+     * @since   3.2.0
+     *
+     * @param   string  $template
+     * @param   bool    $on
+     * @return  string
+     */
+    public static function page_starts( $template, $on = true ) {
+
+        self::$on_a_page = (bool) $on;
+
+        return $template;
 
     }
 

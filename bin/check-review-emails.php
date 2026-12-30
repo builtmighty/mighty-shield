@@ -1613,6 +1613,18 @@ $checks = [
         $c::same( 'loads an order it need not', false, in_array( $other->get_id(), $loads, true ) || in_array( $held->get_id(), $loads, true ) );
         $c::same( 'loads of a decided order', 1, count( array_keys( $loads, $decided->get_id(), true ) ) );
     },
+    // The receipt says nothing about a review, so the account must not either.
+    'customer-sees-on-hold' => function() use ( $c ) {
+        $name = function() { return wc_get_order_status_name( 'needs-review' ); };
+        $c::same( 'in a checkout, a job or an email', 'Needs Review', $name() );
+        \MightyShield\Includes\hold::page_starts( 'x.php' );
+        $c::same( 'on a page, to a customer', 'On hold', $name() );
+        $admins = get_users( [ 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ] );
+        wp_set_current_user( (int) $admins[0] );
+        $c::same( 'on a page, to staff', 'Needs Review', $name() );
+        wp_set_current_user( 0 );
+        \MightyShield\Includes\hold::page_starts( 'x.php', false );
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );
