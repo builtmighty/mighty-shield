@@ -78,6 +78,13 @@ class review_email {
     private static $sending = false;
 
     /**
+     * Where an order is while its customer is still checking out.
+     *
+     * @since   3.2.0
+     */
+    const FROM_CHECKOUT = [ 'pending', 'failed' ];
+
+    /**
      * WooCommerce's emails for a held order that moves on, by the status it
      * moves to. The same ones an order that was never held would have sent.
      *
@@ -129,7 +136,10 @@ class review_email {
         // WooCommerce builds its mailer.
         require_once MSHIELD_PATH . 'includes/emails/class-email-review-order.php';
 
-        $emails[ self::EMAIL ] = new email_review_order();
+        require_once MSHIELD_PATH . 'includes/emails/class-email-order-received.php';
+
+        $emails[ self::EMAIL ]                  = new email_review_order();
+        $emails['MShield_Email_Order_Received'] = new email_order_received();
 
         return $emails;
 
@@ -431,8 +441,8 @@ class review_email {
     }
 
     /**
-     * Have WooCommerce treat leaving Needs Review as something to email about,
-     * in the background if that is how the store sends its emails.
+     * Have WooCommerce treat going into and out of Needs Review as something
+     * to email about, in the background if that is how the store does it.
      *
      * @since   3.2.0
      *
@@ -443,6 +453,10 @@ class review_email {
 
         foreach( array_keys( self::ON_THE_WAY_OUT ) as $to ) {
             $actions[] = 'woocommerce_order_status_' . hold::STATUS . '_to_' . $to;
+        }
+
+        foreach( self::FROM_CHECKOUT as $from ) {
+            $actions[] = 'woocommerce_order_status_' . $from . '_to_' . hold::STATUS;
         }
 
         return $actions;

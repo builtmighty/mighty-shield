@@ -745,7 +745,9 @@ $checks = [
             $f = wc_get_order( $o->get_id() );
             $c::same( $when . ' status', 'needs-review', $f->get_status() );
             $c::same( $when . ' status hooks', [], array_values( array_filter( $fired, function( $h ) { return strpos( $h, 'processing' ) !== false || strpos( $h, 'completed' ) !== false || strpos( $h, 'on-hold' ) !== false; } ) ) );
-            $c::same( $when . ' emails', [ 'mshield_review_order' ], array_column( $c::$sent, 'id' ) );
+            $ids = array_column( $c::$sent, 'id' );
+            sort( $ids );
+            $c::same( $when . ' emails', [ 'mshield_order_received', 'mshield_review_order' ], $ids );
             $c::same( $when . ' paid', $is_paid, (bool) $f->get_date_paid() );
             $c::same( $when . ' completed date', null, $f->get_date_completed() );
             $notes = implode( ' | ', wp_list_pluck( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ), 'content' ) );
@@ -814,6 +816,7 @@ $checks = [
                     $o = $c::parcel();
                     response::hold_paid( $o, 'Check.' );
                     $o->payment_complete();
+                    $c::run_deferred();
                     $c::same( $how . ', ' . $end, $cancelled, $c::sends( function() use ( $c, $o, $end, $move ) {
                         if( $end === 'denied' ) $c::decide( $o, 'block' ); else $move( $o, 'cancelled' );
                     } ) );
@@ -836,6 +839,47 @@ $checks = [
             wc_get_order( $o->get_id() )->payment_complete( 'captured' );
             response::deciding( false );
         } ) );
+    },
+
+    // What the customer hears while their order is held: that it arrived, and
+    // nothing to make them wonder.
+    'receipt' => function() use ( $c ) {
+        $email = WC()->mailer()->get_emails()['MShield_Email_Order_Received'] ?? null;
+        $c::same( 'in the email settings', true, (bool) $email );
+        if( ! $email ) return;
+        $was = $email->email_type;
+        foreach( [ 'html', 'plain' ] as $type ) {
+            $email->email_type = $type;
+            $o = $c::parcel();
+            $c::$sent = [];
+            $c::hold_unpaid( $o );
+            $sent = array_values( array_filter( $c::$sent, function( $m ) { return $m['id'] === 'mshield_order_received'; } ) );
+            $c::same( $type . ' sent', 1, count( $sent ) );
+            $text = $sent[0]['subject'] . ' ' . wp_strip_all_tags( $sent[0]['body'] );
+            $c::same( $type . ' to the customer', $o->get_billing_email(), $sent[0]['to'] );
+            $c::same( $type . ' says too much', 0, preg_match( '/fraud|review|hold|suspici|mighty|risk|approv/i', $text ) );
+            $c::same( $type . ' order number', true, strpos( $text, '#' . $o->get_order_number() ) !== false );
+            $c::same( $type . ' what they bought', true, strpos( $text, 'Check product' ) !== false );
+        }
+        $email->email_type = $was;
+
+        // Switched off, and staff are still asked.
+        $email->enabled = 'no';
+        $o = $c::order();
+        $c::same( 'switched off', [ 'mshield_review_order' ], $c::sends( function() use ( $c, $o ) { $c::hold_unpaid( $o ); } ) );
+        $email->enabled = 'yes';
+
+        // Held later, or by hand: they have had their email, or it is not
+        // about an order they have just placed.
+        $o = $c::parcel();
+        $o->payment_complete();
+        $c::same( 'held late', [ 'mshield_review_order' ], $c::sends( function() use ( $o ) { response::hold_paid( wc_get_order( $o->get_id() ), 'Check.' ); } ) );
+        foreach( [ 'pending', 'processing' ] as $from ) {
+            $o = $c::parcel();
+            if( $from !== 'pending' ) $o->update_status( $from );
+            $c::end_request();
+            $c::same( 'by hand from ' . $from, [ 'mshield_review_order' ], $c::sends( function() use ( $o ) { wc_get_order( $o->get_id() )->update_status( 'needs-review', '', true ); } ) );
+        }
     },
 
     // The bank refused the card, then the customer paid with another one.

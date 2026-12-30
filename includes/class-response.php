@@ -980,7 +980,8 @@ class response {
     }
 
     /**
-     * Whether this order is still waiting on a human.
+     * Whether MightyShield itself asked for this order to be held, and nobody
+     * has let it go since. Somebody setting the status by hand leaves no mark.
      *
      * The routes that actually HOLD an order, which is a smaller set than the
      * four the Fraud Review queue is built from. An order held at
@@ -1001,7 +1002,7 @@ class response {
      * @param   \WC_Order   $order
      * @return  bool
      */
-    private static function awaiting_review( $order ) {
+    public static function is_marked( $order ) {
 
         $hold = (string) $order->get_meta( '_mshield_hold' );
 
@@ -1029,7 +1030,7 @@ class response {
         if( (string) $order->get_meta( '_mshield_review' ) !== '' ) return false;
         if( (string) $order->get_meta( '_mshield_ai_decision' ) !== '' ) return false;
 
-        return self::awaiting_review( $order );
+        return self::is_marked( $order );
 
     }
 
