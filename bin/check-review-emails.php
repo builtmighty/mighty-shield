@@ -1,0 +1,422 @@
+<?php
+/**
+ * Checks which staff emails an order produces, hold by hold.
+ *
+ * The plugin has no test suite. This plays real orders through the real hooks
+ * and records what WooCommerce tried to send, because the bugs here live in
+ * the ORDER of those hooks rather than in any one function.
+ *
+ * Usage:
+ *     wp eval-file bin/check-review-emails.php            every check
+ *     wp eval-file bin/check-review-emails.php held-paid  one check
+ *
+ * Local sites only. No email leaves: every send is recorded and dropped.
+ * Settings are overridden with filters, never written, and the orders this
+ * creates are deleted again. Does not ship in the release ZIP (.distignore).
+ */
+
+use MightyShield\Includes\db;
+use MightyShield\Includes\response;
+use MightyShield\Protection\ai_async;
+
+if( ! defined( 'WP_CLI' ) || ! WP_CLI ) exit( 1 );
+if( wp_get_environment_type() !== 'local' ) WP_CLI::error( 'Local sites only: this creates and deletes orders.' );
+
+/**
+ * State and helpers for one run.
+ */
+class mshield_email_check {
+
+    const IP = '203.0.113.9';
+
+    public static $sent     = [];
+    public static $orders   = [];
+    public static $options  = [];
+    public static $failures = [];
+    public static $ai_trust = 90;
+
+    private static $last_id = '';
+
+    public static function boot() {
+
+        $_SERVER['REMOTE_ADDR'] = self::IP;
+
+        // Which WooCommerce email is being sent, noted just before wp_mail().
+        add_filter( 'woocommerce_mail_callback_params', function( $params, $email ) {
+            self::$last_id = is_object( $email ) ? $email->id : '';
+            return $params;
+        }, 10, 2 );
+
+        add_filter( 'pre_wp_mail', function( $return, $mail ) {
+            self::$sent[] = [
+                'id'      => self::$last_id !== '' ? self::$last_id : 'plain',
+                'to'      => implode( ',', (array) $mail['to'] ),
+                'subject' => $mail['subject'],
+                'body'    => $mail['message'],
+            ];
+            self::$last_id = '';
+            return true;
+        }, 1, 2 );
+
+        // The AI provider, answered locally.
+        add_filter( 'pre_http_request', function( $pre, $args, $url ) {
+            if( strpos( $url, 'api.anthropic.com' ) === false ) return $pre;
+            return [
+                'headers'  => [], 'cookies' => [], 'filename' => null,
+                'response' => [ 'code' => 200, 'message' => 'OK' ],
+                'body'     => wp_json_encode( [ 'content' => [ [ 'type' => 'tool_use', 'input' => [
+                    'trust' => self::$ai_trust, 'verdict' => 'review', 'reasons' => [ 'check script' ], 'confidence' => 0.9,
+                ] ] ] ] ),
+            ];
+        }, 10, 3 );
+
+    }
+
+    /** Override options for the length of one check. */
+    public static function options( $values ) {
+        foreach( $values as $key => $value ) {
+            if( ! isset( self::$options[ $key ] ) ) {
+                add_filter( 'pre_option_' . $key, function( $pre ) use ( $key ) {
+                    return self::$options[ $key ] ?? $pre;
+                } );
+            }
+            self::$options[ $key ] = $value;
+        }
+    }
+
+    public static function reset() {
+        self::$sent = [];
+        foreach( array_keys( self::$options ) as $key ) self::$options[ $key ] = null;
+        self::$options  = array_filter( self::$options );
+        self::$ai_trust = 90;
+        self::options( [
+            'mshield_enforcement_mode' => 'enforce',
+            'mshield_ip_whitelist'     => [],
+            'mshield_ai_enabled'       => 'no',
+        ] );
+        foreach( [ 'mshield_alert_sent', 'mshield_alert_pending', 'mshield_review_email_count' ] as $key ) delete_transient( $key );
+    }
+
+    public static function order( $method = 'cod' ) {
+        $order = wc_create_order( [ 'status' => 'pending' ] );
+        $fee   = new WC_Order_Item_Fee();
+        $fee->set_name( 'Check item' );
+        $fee->set_total( '40' );
+        $order->add_item( $fee );
+        $order->set_payment_method( $method );
+        $order->set_billing_first_name( 'Check' );
+        $order->set_billing_last_name( 'Script' );
+        $order->set_billing_email( 'check-' . wp_generate_password( 10, false ) . '@example.com' );
+        $order->set_billing_country( 'US' );
+        $order->update_meta_data( '_mshield_ip', self::IP );
+        $order->calculate_totals();
+        $order->save();
+        self::$orders[] = $order->get_id();
+        return $order;
+    }
+
+    /** Hold before payment, the way the block checkout does it. */
+    public static function hold_unpaid( $order ) {
+        response::detain_store_api( $order, 'Check.' );
+        $context = (object) [ 'order' => $order ];
+        $result  = new class { public function set_redirect_url( $u ) {} public function set_status( $s ) {} };
+        response::store_api_payment_result( $context, $result );
+    }
+
+    /** Authorize, then hold: the gateway sets On hold itself. */
+    public static function hold_authorized( $order ) {
+        $order->update_meta_data( '_mshield_hold', 'authorized' );
+        $order->update_meta_data( '_mshield_flagged', 'risk_hold' );
+        $order->update_meta_data( '_stripe_charge_captured', 'no' );
+        $order->save();
+        wc_get_order( $order->get_id() )->update_status( 'on-hold', 'Authorized.' );
+    }
+
+    /** Stripe's answer, which arrives after payment_complete(). */
+    public static function stripe_answers( $order, $check ) {
+        do_action( 'wc_gateway_stripe_process_response', (object) [
+            'object' => 'charge',
+            'id'     => 'ch_check_' . $order->get_id(),
+            'payment_method_details' => (object) [ 'card' => (object) [
+                'country' => 'US',
+                'checks'  => (object) [
+                    'address_line1_check' => $check, 'address_postal_code_check' => $check, 'cvc_check' => $check,
+                ],
+            ] ],
+        ], $order );
+    }
+
+    /** What happens when the checkout request ends. */
+    public static function end_request() {
+        if( class_exists( '\MightyShield\Includes\review_email' ) && method_exists( '\MightyShield\Includes\review_email', 'end_of_request' ) ) {
+            \MightyShield\Includes\review_email::end_of_request();
+        }
+    }
+
+    /** One of the order panel's own decisions, without its redirect. */
+    public static function decide( $order, $do ) {
+        $panel  = ( new ReflectionClass( '\MightyShield\Admin\order_panel' ) )->newInstanceWithoutConstructor();
+        $method = new ReflectionMethod( $panel, $do );
+        $method->setAccessible( true );
+        response::deciding( true );
+        try {
+            return $method->invoke( $panel, wc_get_order( $order->get_id() ) );
+        } finally {
+            response::deciding( false );
+        }
+    }
+
+    public static function count( $id ) {
+        return count( array_filter( self::$sent, function( $m ) use ( $id ) { return $m['id'] === $id; } ) );
+    }
+
+    public static function subject( $id ) {
+        foreach( self::$sent as $m ) if( $m['id'] === $id ) return $m['subject'];
+        return '';
+    }
+
+    public static function status( $order ) {
+        return wc_get_order( $order->get_id() )->get_status();
+    }
+
+    public static function same( $what, $expected, $actual ) {
+        if( $expected === $actual ) return;
+        self::$failures[] = sprintf( '%s: expected %s, got %s', $what, wp_json_encode( $expected ), wp_json_encode( $actual ) );
+    }
+
+    /** New order emails, then review emails. */
+    public static function emails( $new, $review, $when = '' ) {
+        self::same( trim( $when . ' new order emails' ), $new, self::count( 'new_order' ) );
+        self::same( trim( $when . ' review emails' ), $review, self::count( 'mshield_review_order' ) );
+    }
+
+    public static function cleanup() {
+        global $wpdb;
+        foreach( self::$orders as $id ) {
+            $order = wc_get_order( $id );
+            if( $order ) $order->delete( true );
+            foreach( [ 'risk', 'log', 'entity_links' ] as $table ) {
+                $wpdb->delete( $wpdb->prefix . 'mshield_' . $table, [ 'order_id' => $id ] );
+            }
+            foreach( [ 'mshield_send_new_order', 'mshield_ai_review_order' ] as $hook ) {
+                if( function_exists( 'as_unschedule_all_actions' ) ) as_unschedule_all_actions( $hook, [ $id ] );
+            }
+        }
+    }
+
+}
+
+$c = 'mshield_email_check';
+
+$checks = [
+
+    'normal' => function() use ( $c ) {
+        $o = $c::order();
+        $o->payment_complete();
+        $c::end_request();
+        $c::emails( 1, 0 );
+    },
+
+    'flagged-not-held' => function() use ( $c ) {
+        $o = $c::order();
+        response::flag( $o, 'risk_engine', 'Check.' );
+        $o->payment_complete();
+        $c::end_request();
+        $c::emails( 1, 0 );
+    },
+
+    'bank-transfer' => function() use ( $c ) {
+        $o = $c::order( 'bacs' );
+        $o->update_status( 'on-hold' );
+        $c::end_request();
+        $c::emails( 1, 0 );
+    },
+
+    'observe' => function() use ( $c ) {
+        $c::options( [ 'mshield_enforcement_mode' => 'observe' ] );
+        $o = $c::order( 'stripe' );
+        $o->payment_complete();
+        $c::emails( 1, 0, 'straight away:' );
+        $c::stripe_answers( $o, 'fail' );
+        $c::end_request();
+        $c::emails( 1, 0 );
+    },
+
+    'held-unpaid' => function() use ( $c ) {
+        $o = $c::order();
+        $c::hold_unpaid( $o );
+        $c::end_request();
+        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::emails( 0, 1 );
+    },
+
+    'held-authorized' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        $c::hold_authorized( $o );
+        $c::end_request();
+        $c::emails( 0, 1 );
+    },
+
+    'held-paid' => function() use ( $c ) {
+        $o = $c::order();
+        response::hold_paid( $o, 'Check.' );
+        $o->payment_complete();
+        $c::end_request();
+        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::emails( 0, 1 );
+    },
+
+    'already-on-hold' => function() use ( $c ) {
+        $o = $c::order( 'bacs' );
+        $o->update_status( 'on-hold' );
+        $c::hold_unpaid( $o );
+        $c::end_request();
+        $c::emails( 1, 1 );
+    },
+
+    'late-hold' => function() use ( $c ) {
+        $o = $c::order();
+        $o->payment_complete();
+        $c::end_request();
+        response::hold_paid( wc_get_order( $o->get_id() ), 'Check.' );
+        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::emails( 1, 1 );
+        $c::same( 'says stop', true, stripos( $c::subject( 'mshield_review_order' ), 'do not ship' ) !== false );
+    },
+
+    'declined' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        $o->update_meta_data( '_mshield_hold', 'authorized' );
+        $o->save();
+        $o->update_status( 'failed' );
+        $c::end_request();
+        $c::emails( 0, 0 );
+    },
+
+    'two-in-an-hour' => function() use ( $c ) {
+        foreach( [ 1, 2 ] as $n ) $c::hold_unpaid( $c::order() );
+        $c::emails( 0, 2 );
+    },
+
+    'approve-paid' => function() use ( $c ) {
+        $o = $c::order();
+        response::hold_paid( $o, 'Check.' );
+        $o->payment_complete();
+        $c::end_request();
+        $c::decide( $o, 'approve' );
+        $c::end_request();
+        $c::same( 'status', 'processing', $c::status( $o ) );
+        $c::emails( 1, 1 );
+    },
+
+    'approve-late-hold' => function() use ( $c ) {
+        $o = $c::order();
+        $o->payment_complete();
+        $c::end_request();
+        response::hold_paid( wc_get_order( $o->get_id() ), 'Check.' );
+        $c::decide( $o, 'approve' );
+        $c::end_request();
+        $c::emails( 2, 1 );
+    },
+
+    'approve-unpaid' => function() use ( $c ) {
+        $o = $c::order();
+        $c::hold_unpaid( $o );
+        $c::decide( $o, 'approve' );
+        $c::end_request();
+        $c::same( 'status', 'pending', $c::status( $o ) );
+        $c::emails( 0, 1, 'before payment:' );
+        wc_get_order( $o->get_id() )->payment_complete();
+        $c::end_request();
+        $c::emails( 1, 1, 'after payment:' );
+    },
+
+    'capture-fails' => function() use ( $c ) {
+        // No such charge, so the gateway cannot capture it.
+        $o = $c::order( 'stripe' );
+        $c::hold_authorized( $o );
+        $r = $c::decide( $o, 'approve' );
+        $c::end_request();
+        $c::same( 'result', 'error', $r[1] );
+        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::emails( 0, 1 );
+    },
+
+    'deny' => function() use ( $c ) {
+        $o = $c::order();
+        $c::hold_unpaid( $o );
+        $c::decide( $o, 'block' );
+        $c::end_request();
+        $c::same( 'status', 'cancelled', $c::status( $o ) );
+        $c::emails( 0, 1 );
+    },
+
+    'stripe-card-fails' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        $o->payment_complete();
+        $c::stripe_answers( $o, 'fail' );
+        $c::end_request();
+        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::emails( 0, 1 );
+    },
+
+    'stripe-card-passes' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        $o->payment_complete();
+        $c::stripe_answers( $o, 'pass' );
+        $c::end_request();
+        $c::emails( 1, 0 );
+    },
+
+    'stripe-never-answers' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        $o->payment_complete();
+        $c::end_request();
+        $c::emails( 1, 0 );
+    },
+
+];
+
+$only = $args[0] ?? '';
+if( $only !== '' && ! isset( $checks[ $only ] ) ) WP_CLI::error( 'No such check. Try: ' . implode( ', ', array_keys( $checks ) ) );
+
+$blocklist = get_option( 'mshield_ip_blocklist', [] );
+$bad       = 0;
+
+$c::boot();
+
+try {
+
+    foreach( $checks as $name => $check ) {
+
+        if( $only !== '' && $only !== $name ) continue;
+
+        $c::reset();
+        $c::$failures = [];
+
+        try {
+            $check();
+        } catch( \Throwable $e ) {
+            $c::$failures[] = get_class( $e ) . ': ' . $e->getMessage() . ' at ' . basename( $e->getFile() ) . ':' . $e->getLine();
+        }
+
+        if( empty( $c::$failures ) ) {
+            WP_CLI::log( 'PASS  ' . $name );
+            continue;
+        }
+
+        $bad++;
+        WP_CLI::log( 'FAIL  ' . $name );
+        foreach( $c::$failures as $failure ) WP_CLI::log( '        ' . $failure );
+
+    }
+
+} finally {
+
+    $c::cleanup();
+    update_option( 'mshield_ip_blocklist', $blocklist );
+
+}
+
+if( $bad > 0 ) WP_CLI::error( $bad . ' failed.' );
+WP_CLI::success( 'All passed.' );
