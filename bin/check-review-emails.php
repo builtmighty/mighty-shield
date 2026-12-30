@@ -8,7 +8,7 @@
  *
  * Usage:
  *     wp eval-file bin/check-review-emails.php            every check
- *     wp eval-file bin/check-review-emails.php held-paid  one check
+ *     wp eval-file bin/check-review-emails.php held-paid  the checks named
  *
  * Local sites only. No email leaves: every send is recorded and dropped.
  * Settings are overridden with filters, never written, and the orders this
@@ -31,6 +31,7 @@ class mshield_email_check {
 
     public static $sent     = [];
     public static $orders   = [];
+    public static $things   = [];
     public static $options  = [];
     public static $failures = [];
     public static $ai_trust = 90;
@@ -224,8 +225,46 @@ class mshield_email_check {
         self::same( trim( $when . ' review emails' ), $review, self::count( 'mshield_review_order' ) );
     }
 
+    /** A stocked product and a coupon, so an order has something to use up. */
+    public static function shelf() {
+        $product = new WC_Product_Simple();
+        $product->set_name( 'Check product' );
+        $product->set_regular_price( '10' );
+        $product->set_manage_stock( true );
+        $product->set_stock_quantity( 100 );
+        $product->save();
+        $coupon = new WC_Coupon();
+        $coupon->set_code( 'check-' . strtolower( wp_generate_password( 10, false ) ) );
+        $coupon->set_amount( 1 );
+        $coupon->save();
+        self::$things[] = $product;
+        self::$things[] = $coupon;
+        return [ $product->get_id(), $coupon->get_code() ];
+    }
+
+    /** What an order taken through these statuses did to stock, coupon uses and sales, step by step. */
+    public static function used_up( $steps ) {
+        list( $product, $code ) = self::shelf();
+        $order = self::order();
+        $order->add_product( wc_get_product( $product ), 2 );
+        $order->apply_coupon( $code );
+        $order->save();
+        $trail = [];
+        foreach( $steps as $step ) {
+            $fresh = wc_get_order( $order->get_id() );
+            if( $step === 'paid' ) $fresh->payment_complete(); else $fresh->update_status( $step );
+            $trail[] = [
+                wc_get_product( $product )->get_stock_quantity() - 100,
+                ( new WC_Coupon( $code ) )->get_usage_count(),
+                (int) wc_get_product( $product )->get_total_sales(),
+            ];
+        }
+        return $trail;
+    }
+
     public static function cleanup() {
         global $wpdb;
+        foreach( self::$things as $thing ) $thing->delete( true );
         foreach( self::$orders as $id ) {
             $order = wc_get_order( $id );
             if( $order ) $order->delete( true );
@@ -618,6 +657,33 @@ $checks = [
         $c::same( 'private notes with the review link', 1, count( $notes ) );
     },
 
+    // Needs Review has to use up what On hold uses up, and give it back.
+    'uses-up-like-on-hold' => function() use ( $c ) {
+        foreach( [ [ 'HELD', 'processing', 'completed' ], [ 'HELD', 'cancelled' ], [ 'paid', 'HELD', 'processing' ], [ 'HELD', 'pending', 'HELD' ], [ 'HELD', 'failed' ] ] as $steps ) {
+            $trail = [];
+            foreach( [ 'on-hold', 'needs-review' ] as $status ) {
+                $trail[ $status ] = $c::used_up( str_replace( 'HELD', $status, $steps ) );
+            }
+            $c::same( implode( ' > ', $steps ), $trail['on-hold'], $trail['needs-review'] );
+        }
+        $c::same( 'one held order', [ [ -2, 1, 2 ] ], $c::used_up( [ 'needs-review' ] ) );
+    },
+
+    'status-is-known' => function() use ( $c ) {
+        $o = $c::order();
+        $o->update_status( 'needs-review' );
+        $c::same( 'status', 'needs-review', $c::status( $o ) );
+        $c::same( 'editable', true, wc_get_order( $o->get_id() )->is_editable() );
+        $c::same( 'in the default order list', true, in_array( $o->get_id(), wc_get_orders( [ 'limit' => 20, 'return' => 'ids' ] ), true ) );
+        $c::same( 'in the reports', true, in_array( 'needs-review', apply_filters( 'woocommerce_reports_order_statuses', [ 'completed', 'processing', 'on-hold' ] ), true ) );
+        $c::same( 'in the refunds report', [ 'refunded' ], apply_filters( 'woocommerce_reports_order_statuses', [ 'refunded' ] ) );
+        $admins = get_users( [ 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ] );
+        wp_set_current_user( (int) $admins[0] );
+        $totals = rest_do_request( new WP_REST_Request( 'GET', '/wc/v3/reports/orders/totals' ) )->get_data();
+        wp_set_current_user( 0 );
+        $c::same( 'offered to the app', [ 'needs-review' => 'Needs Review' ], array_intersect_key( wp_list_pluck( $totals, 'name', 'slug' ), [ 'needs-review' => 1 ] ) );
+    },
+
     'stripe-observe' => function() use ( $c ) {
         $c::options( [ 'mshield_enforcement_mode' => 'observe' ] );
         $o = $c::order( 'stripe' );
@@ -627,8 +693,8 @@ $checks = [
 
 ];
 
-$only = $args[0] ?? '';
-if( $only !== '' && ! isset( $checks[ $only ] ) ) WP_CLI::error( 'No such check. Try: ' . implode( ', ', array_keys( $checks ) ) );
+$only = $args;
+if( array_diff( $only, array_keys( $checks ) ) ) WP_CLI::error( 'No such check. Try: ' . implode( ', ', array_keys( $checks ) ) );
 
 $blocklist = get_option( 'mshield_ip_blocklist', [] );
 $bad       = 0;
@@ -639,7 +705,7 @@ try {
 
     foreach( $checks as $name => $check ) {
 
-        if( $only !== '' && $only !== $name ) continue;
+        if( $only && ! in_array( $name, $only, true ) ) continue;
 
         $c::reset();
         $c::$failures = [];

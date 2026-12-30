@@ -667,6 +667,7 @@ function load() {
     require_once MSHIELD_PATH . 'includes/gateways/class-adapter-stripe.php';
     require_once MSHIELD_PATH . 'includes/gateways/class-adapter-skyverge.php';
     require_once MSHIELD_PATH . 'includes/class-gateways.php';
+    require_once MSHIELD_PATH . 'includes/class-hold.php';
     require_once MSHIELD_PATH . 'includes/class-response.php';
     require_once MSHIELD_PATH . 'includes/class-review-email.php';
     require_once MSHIELD_PATH . 'includes/class-ai-detection.php';
@@ -769,6 +770,10 @@ function load() {
     // WP-CLI requests only, a few batches at a time, and disarms itself.
     add_action( 'init', [ '\MightyShield\Includes\entities', 'maybe_rehash_addresses' ], 20 );
     add_action( 'mshield_daily_cleanup', [ '\MightyShield\Includes\entities', 'maybe_rehash_addresses' ] );
+
+    // The Needs Review status, for every request: an order whose status is not
+    // registered drops out of WooCommerce's lists.
+    \MightyShield\Includes\hold::register();
 
     // Hold-after-payment, for every request. The gateway confirms payment
     // wherever it confirms it -- in the checkout request, in a webhook, on the
