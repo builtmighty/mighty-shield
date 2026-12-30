@@ -423,7 +423,8 @@ class ai_capture {
             // Only the last one: the gateway has forgotten about the others.
             if( $gateway === $reserving_with && $id === (string) $order->get_meta( array_search( $gateway, self::UNFINISHED, true ) ) ) {
 
-                if( $open && ( $payment->capture_method ?? '' ) === 'manual' ) return null;
+                // Halfway through: confirming it is the gateway's next step.
+                if( $status === 'requires_confirmation' && ( $payment->capture_method ?? '' ) === 'manual' ) return null;
 
                 // The customer has answered their bank, and the same gateway
                 // puts that payment on the order instead of making another.

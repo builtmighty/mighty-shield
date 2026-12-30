@@ -1939,7 +1939,9 @@ $checks = [
         foreach( array_filter( [ '_payment_intent_id', class_exists( 'WC_Stripe_API' ) ? '_stripe_intent_id' : '' ] ) as $meta ) {
             foreach( [ 'requires_action', 'requires_payment_method', 'requires_confirmation' ] as $status ) {
                 $c::same( "$meta, to be reserved, would charge, $status", 1, $try( $meta, $status, 'automatic', $reserve ) );
-                $c::same( "$meta, to be reserved, reserves, $status", 0, $try( $meta, $status, 'manual', $reserve ) );
+                // Left open, it could be finished next to the new one. Only one
+                // that waits to be confirmed is picked up again.
+                $c::same( "$meta, to be reserved, reserves, $status", $status === 'requires_confirmation' ? 0 : 1, $try( $meta, $status, 'manual', $reserve ) );
                 $c::same( "$meta, held before payment, $status", 1, $try( $meta, $status, 'manual', $hold ) );
                 $c::same( "$meta, money, $status", 'Never charged', $money() );
                 $c::same( "$meta, says it never got there, $status", false, stripos( order_panel::money_state( wc_get_order( $last->get_id() ) ), 'never reached' ) !== false );
