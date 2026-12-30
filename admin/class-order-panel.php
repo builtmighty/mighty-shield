@@ -985,6 +985,13 @@ class order_panel {
             wp_die( esc_html__( 'Invalid MightyShield order request.', 'mighty-shield' ), '', [ 'response' => 400 ] );
         }
 
+        // Decided since the page was opened. A review email reaches several
+        // people, and a second Approve on an order somebody else has denied
+        // would take it out of Cancelled and ship it.
+        if( \in_array( $do, [ 'approve', 'block' ], true ) && ! self::needs_decision( $order ) ) {
+            $this->finish( $order, [ __( 'Nothing was changed. This order is no longer waiting for a decision.', 'mighty-shield' ), 'warning' ] );
+        }
+
         // Approve and Block move money before they move the status, and the
         // hold hook runs at priority 999 inside both of those transitions --
         // and inside the gateway's own payment_complete during a capture. It
@@ -1034,13 +1041,29 @@ class order_panel {
 
         fraud_review::flush_count();
 
+        $this->finish( $order, $notice );
+
+    }
+
+    /**
+     * Say what happened, on the screen the click came from.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   array       $notice     [ message, type ]
+     */
+    private function finish( $order, $notice ) {
+
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended -- handle() has checked the nonce
+
         // Back to the queue, if that is where the click came from. The queue
         // renders inside the app chrome, where suppress_notices() has stripped
         // admin_notices — so the result goes in the transient the shell reads,
         // not the order-screen one that render_notice() drains.
         $return = isset( $_REQUEST['ms_return'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['ms_return'] ) ) : '';
 
-        if( $return === 'queue' ) {
+        if( $return === 'queue' || $return === 'order' ) {
 
             set_transient( 'mshield_admin_notice', [ 'order_action', $notice[0], $notice[1] ], 60 );
 
@@ -1049,12 +1072,16 @@ class order_panel {
             $paged = isset( $_REQUEST['ms_paged'] ) ? absint( wp_unslash( $_REQUEST['ms_paged'] ) ) : 0;
             if( $paged > 1 ) $url = add_query_arg( 'paged', $paged, $url );
 
+            if( $return === 'order' ) $url = fraud_review::order_url( $order );
+
             wp_safe_redirect( $url );
             exit;
 
         }
 
-        set_transient( 'mshield_order_notice_' . $order_id, $notice, 60 );
+        // phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+        set_transient( 'mshield_order_notice_' . $order->get_id(), $notice, 60 );
 
         wp_safe_redirect( $order->get_edit_order_url() );
         exit;

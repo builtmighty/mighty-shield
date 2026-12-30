@@ -17,8 +17,10 @@ namespace MightyShield\Admin;
 
 defined( 'ABSPATH' ) || exit;
 
+use MightyShield\Includes\rescore;
 use MightyShield\Includes\settings;
 use MightyShield\Includes\response;
+use MightyShield\Includes\signals;
 
 class fraud_review {
 
@@ -325,6 +327,14 @@ class fraud_review {
 
         if( ! current_user_can( 'manage_woocommerce' ) ) return;
 
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read to decide what to display, not to act on
+        $order_id = isset( $_GET['order_id'] ) ? absint( wp_unslash( $_GET['order_id'] ) ) : 0;
+
+        if( $order_id > 0 ) {
+            $this->render_order( $order_id );
+            return;
+        }
+
         $per   = 20;
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read to decide what to display, not to act on
         $paged = isset( $_GET['paged'] ) ? max( 1, absint( wp_unslash( $_GET['paged'] ) ) ) : 1;
@@ -364,6 +374,221 @@ class fraud_review {
         echo '</div>';
 
         admin_page::shell_close();
+
+    }
+
+    /**
+     * Where one order is reviewed.
+     *
+     * Carries no nonce and no action: it goes out in emails, which are
+     * forwarded, and which mail scanners open before anybody reads them.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  string
+     */
+    public static function order_url( $order ) {
+
+        return admin_url( 'admin.php?page=' . self::SLUG . '&order_id=' . $order->get_id() );
+
+    }
+
+    /**
+     * One order, on a page that fits a phone.
+     *
+     * The queue's grid needs 1060px and the order screen is WooCommerce's
+     * whole editor. Somebody arriving from an email on a phone needs the facts
+     * and two buttons.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    private function render_order( $order_id ) {
+
+        $order = wc_get_order( $order_id );
+
+        admin_page::shell_open( [
+            'nav'  => false,
+            'back' => [ admin_url( 'admin.php?page=' . self::SLUG ), __( 'All orders waiting for review', 'mighty-shield' ) ],
+        ] );
+
+        echo '<div class="mshield-card mshield-review">';
+
+        // instanceof, not truthiness: a refund id returns a WC_Order_Refund.
+        if( ! $order instanceof \WC_Order ) {
+            printf( '<p>%s</p>', esc_html__( 'That order could not be found. It may have been deleted.', 'mighty-shield' ) );
+        } else {
+            $this->render_order_facts( $order );
+            $this->render_order_decision( $order );
+        }
+
+        echo '</div>';
+
+        admin_page::shell_close();
+
+    }
+
+    /**
+     * What a reviewer needs to know about the order before deciding.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     */
+    private function render_order_facts( $order ) {
+
+        $created = $order->get_date_created();
+        $reason  = order_panel::hold_reason( $order );
+        $items   = [];
+
+        foreach( $order->get_items() as $item ) {
+            $items[] = $item->get_name() . ' × ' . $item->get_quantity();
+        }
+
+        printf(
+            '<h2>%s</h2>',
+            esc_html( sprintf(
+                /* translators: %s: order number. */
+                __( 'Order #%s', 'mighty-shield' ),
+                $order->get_order_number()
+            ) )
+        );
+
+        echo '<p class="ms-tags">';
+        echo order_column::cell( $order ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in cell().
+        if( $reason !== '' ) {
+            printf( '<span class="mshield-pill %s">%s</span>', esc_attr( self::reason_tone( $order ) ), esc_html( $reason ) );
+        }
+        echo '</p>';
+
+        $facts = [
+            __( 'Status', 'mighty-shield' )   => wc_get_order_status_name( $order->get_status() ),
+            __( 'Payment', 'mighty-shield' )  => order_panel::money_state( $order ),
+            __( 'Total', 'mighty-shield' )    => wp_strip_all_tags( $order->get_formatted_order_total() ),
+            __( 'Items', 'mighty-shield' )    => implode( ', ', $items ),
+            __( 'Customer', 'mighty-shield' ) => $order->get_formatted_billing_full_name(),
+            __( 'Email', 'mighty-shield' )    => $order->get_billing_email(),
+            __( 'Phone', 'mighty-shield' )    => $order->get_billing_phone(),
+            __( 'Billing', 'mighty-shield' )  => str_replace( '<br/>', ', ', $order->get_formatted_billing_address() ),
+            __( 'Shipping', 'mighty-shield' ) => str_replace( '<br/>', ', ', $order->get_formatted_shipping_address() ),
+            __( 'Placed', 'mighty-shield' )   => $created ? wc_format_datetime( $created, wc_date_format() . ' ' . wc_time_format() ) : '',
+        ];
+
+        echo '<dl>';
+        foreach( $facts as $label => $value ) {
+            if( trim( (string) $value ) === '' ) continue;
+            printf( '<dt>%s</dt><dd>%s</dd>', esc_html( $label ), esc_html( html_entity_decode( wp_strip_all_tags( $value ), ENT_QUOTES, 'UTF-8' ) ) );
+        }
+        echo '</dl>';
+
+        $row   = rescore::stored( $order );
+        $found = $row ? rescore::signals_of( $row ) : [];
+
+        if( ! empty( $found ) ) {
+            printf( '<h3>%s</h3><ul>', esc_html__( 'What the checks found', 'mighty-shield' ) );
+            foreach( $found as $signal ) {
+                $why = (string) ( $signal['reason'] ?? '' );
+                printf( '<li>%s</li>', esc_html( $why !== '' ? $why : signals::label( (string) ( $signal['key'] ?? '' ) ) ) );
+            }
+            echo '</ul>';
+        }
+
+    }
+
+    /**
+     * Approve and Deny, or what was already decided.
+     *
+     * Forms rather than links, so nothing that merely follows links can decide
+     * an order. They post to the same handler the panel and the queue use.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     */
+    private function render_order_decision( $order ) {
+
+        $review = (string) $order->get_meta( '_mshield_review' );
+
+        if( $review !== '' ) {
+
+            $user = get_userdata( (int) $order->get_meta( '_mshield_review_by' ) );
+            $at   = (string) $order->get_meta( '_mshield_review_at' );
+
+            printf(
+                '<p class="ms-decided">%s</p>',
+                esc_html( sprintf(
+                    /* translators: 1: "Approved, marked clean" or "Denied, marked as fraud", 2: who decided, 3: date and time. */
+                    __( '%1$s by %2$s. %3$s', 'mighty-shield' ),
+                    $review === 'fraud' ? __( 'Denied, marked as fraud', 'mighty-shield' ) : __( 'Approved, marked clean', 'mighty-shield' ),
+                    $user ? $user->display_name : __( 'MightyShield', 'mighty-shield' ),
+                    $at !== '' ? get_date_from_gmt( $at, wc_date_format() . ' ' . wc_time_format() ) : ''
+                ) )
+            );
+
+        }
+
+        if( order_panel::needs_decision( $order ) ) {
+
+            echo '<div class="ms-choices">';
+            $this->render_order_button( $order, 'approve', order_panel::approve_label( $order ), 'is-primary' );
+            $this->render_order_button( $order, 'block', __( 'Deny and block', 'mighty-shield' ), 'is-danger', order_panel::block_confirm( $order ) );
+            echo '</div>';
+
+            printf( '<p class="mshield-hint">%s</p>', esc_html( order_panel::decision_hint( $order ) ) );
+
+        } elseif( $review === '' ) {
+
+            printf( '<p class="ms-decided">%s</p>', esc_html__( 'This order is not waiting for a decision.', 'mighty-shield' ) );
+
+        }
+
+        // Approved, but stopped before payment, so the customer still has to pay.
+        if( (string) $order->get_meta( '_mshield_detained' ) === 'released' && $order->needs_payment() ) {
+            printf(
+                '<label class="ms-paylink"><span>%s</span><input type="text" class="mshield-input" readonly value="%s" onfocus="this.select();"></label>',
+                esc_html__( 'Send the customer this link to pay:', 'mighty-shield' ),
+                esc_url( $order->get_checkout_payment_url() )
+            );
+        }
+
+        printf(
+            '<p><a href="%s">%s</a></p>',
+            esc_url( $order->get_edit_order_url() ),
+            esc_html__( 'Open the full order', 'mighty-shield' )
+        );
+
+    }
+
+    /**
+     * One decision button, as its own form.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   string      $do         Action the panel's handler knows.
+     * @param   string      $label
+     * @param   string      $tone       Button modifier class.
+     * @param   string      $confirm    Question to ask first, if any.
+     */
+    private function render_order_button( $order, $do, $label, $tone, $confirm = '' ) {
+
+        printf(
+            '<form method="post" action="%s"%s>',
+            esc_url( admin_url( 'admin-post.php' ) ),
+            $confirm !== '' ? ' onsubmit="return confirm(\'' . esc_js( $confirm ) . '\');"' : ''
+        );
+
+        wp_nonce_field( 'mshield_order_action_' . $order->get_id(), '_wpnonce', false );
+
+        printf(
+            '<input type="hidden" name="action" value="mshield_order_action"><input type="hidden" name="order_id" value="%d"><input type="hidden" name="do" value="%s"><input type="hidden" name="ms_return" value="order"><button type="submit" class="mshield-btn %s">%s</button></form>',
+            (int) $order->get_id(),
+            esc_attr( $do ),
+            esc_attr( $tone ),
+            esc_html( $label )
+        );
 
     }
 
