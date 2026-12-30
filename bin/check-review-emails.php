@@ -331,6 +331,20 @@ $checks = [
         $c::emails( 1, 1, 'after payment:' );
     },
 
+    // A New order email already went out, then a hold said stop. Paying after
+    // the approval has to produce another one.
+    'approve-unpaid-late' => function() use ( $c ) {
+        $o = $c::order( 'bacs' );
+        $o->update_status( 'on-hold' );
+        $c::hold_unpaid( $o );
+        $c::decide( $o, 'approve' );
+        $c::end_request();
+        $c::emails( 1, 1, 'before payment:' );
+        wc_get_order( $o->get_id() )->payment_complete();
+        $c::end_request();
+        $c::emails( 2, 1, 'after payment:' );
+    },
+
     'capture-fails' => function() use ( $c ) {
         // No such charge, so the gateway cannot capture it.
         $o = $c::order( 'stripe' );

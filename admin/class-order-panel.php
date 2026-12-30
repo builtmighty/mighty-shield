@@ -33,6 +33,7 @@ use MightyShield\Includes\entities;
 use MightyShield\Includes\ip_utils;
 use MightyShield\Includes\rescore;
 use MightyShield\Includes\response;
+use MightyShield\Includes\review_email;
 use MightyShield\Includes\risk_levels;
 use MightyShield\Includes\signals;
 use MightyShield\Includes\trust_badge;
@@ -1216,6 +1217,11 @@ class order_panel {
         // Pending and the merchant sends them the payment link.
         if( response::is_detained( $order ) ) {
 
+            // WooCommerce sends the New order email when the customer pays, but
+            // only once per order. If one went out before the hold, staff have
+            // been told to stop since, and need the next one.
+            $order->set_new_order_email_sent( false );
+
             $url = response::release( $order );
 
             \MightyShield\Protection\outcomes::set_manual( $order, 'clean' );
@@ -1285,6 +1291,8 @@ class order_panel {
 
             db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'flagged', 'Order #' . $order->get_id() . ' cleared in review while still awaiting payment' );
 
+            review_email::send_new_order( $order->get_id() );
+
             return [ __( 'Verdict recorded. No payment has arrived for this order yet, so its status was left alone; it will move on when the payment does.', 'mighty-shield' ), 'success' ];
 
         }
@@ -1301,6 +1309,8 @@ class order_panel {
         \MightyShield\Protection\outcomes::set_manual( $order, 'clean' );
 
         db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'flagged', 'Order #' . $order->get_id() . ' approved in review' );
+
+        review_email::send_new_order( $order->get_id() );
 
         return [ __( 'Order approved.', 'mighty-shield' ), 'success' ];
 

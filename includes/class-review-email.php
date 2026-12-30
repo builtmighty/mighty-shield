@@ -45,6 +45,8 @@ class review_email {
         // the order before it is described to somebody.
         add_action( 'woocommerce_order_status_on-hold', [ __CLASS__, 'request' ], 9999 );
 
+        add_filter( 'woocommerce_email_enabled_new_order', [ __CLASS__, 'allow_new_order' ], 9999, 2 );
+
     }
 
     /**
@@ -115,6 +117,55 @@ class review_email {
         $emails = WC()->mailer()->get_emails();
 
         return isset( $emails[ self::EMAIL ] ) && $emails[ self::EMAIL ]->trigger( $order );
+
+    }
+
+    /**
+     * Keep the New order email back while MightyShield holds the order.
+     *
+     * @since   3.2.0
+     *
+     * @param   bool    $enabled
+     * @param   mixed   $order      WC_Order, or nothing on the settings screen.
+     * @return  bool
+     */
+    public static function allow_new_order( $enabled, $order = null ) {
+
+        if( ! $enabled || ! $order instanceof \WC_Order ) return $enabled;
+
+        // Read again. An order held after payment is put back On hold from
+        // inside its move to Processing, and WooCommerce then carries on with
+        // the copy it had before that happened.
+        $fresh = wc_get_order( $order->get_id() );
+
+        return ! ( $fresh instanceof \WC_Order && response::is_held( $fresh ) );
+
+    }
+
+    /**
+     * Send the New order email for an order that has just been approved.
+     *
+     * WooCommerce has no New order email for On hold to Processing, so without
+     * this a store that ships from that email would never hear about it. Sent
+     * even if one went out before the hold: staff have since been told to stop.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    public static function send_new_order( $order_id ) {
+
+        add_filter( 'woocommerce_new_order_email_allows_resend', '__return_true', 9999 );
+
+        // The money has moved and the approval stands, whatever mail does.
+        try {
+            $emails = WC()->mailer()->get_emails();
+            if( isset( $emails['WC_Email_New_Order'] ) ) $emails['WC_Email_New_Order']->trigger( $order_id );
+        } catch( \Throwable $e ) {
+            wc_get_logger()->error( 'New order email for order #' . $order_id . ' failed: ' . $e->getMessage(), [ 'source' => 'mighty-shield' ] );
+        }
+
+        remove_filter( 'woocommerce_new_order_email_allows_resend', '__return_true', 9999 );
 
     }
 
