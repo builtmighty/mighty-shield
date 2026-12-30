@@ -194,6 +194,13 @@ Fixes three network checks that had never worked and removes a blocking request 
 == Changelog ==
 
 = 3.2.0 =
+* New: orders MightyShield holds have their own status, Needs Review, instead of On hold. They go straight to it, without passing through Processing or On hold, so the emails, app alerts and card charges those set off never start. You can also set it by hand on any order to stop it.
+* New: approving an order sends it where it was heading, and WooCommerce's own emails go out then, once each. A bank transfer goes to On hold to wait for the money.
+* New: a customer whose order is held at checkout gets a plain receipt that does not mention the review, in place of WooCommerce's "on hold" email. Turn it off under WooCommerce > Settings > Emails.
+* Changed: undecided orders that earlier versions left On hold move to Needs Review once, in the background, with a note and no emails.
+* Changed: deactivating MightyShield puts held orders back On hold, because WooCommerce hides orders whose status it does not recognise. Deactivate it before going back to an older version.
+* Fixed: changing a held order's status in wp-admin could charge a reserved card before the order was held again. Only approving, blocking, cancelling or refunding takes an order out of Needs Review now.
+* Fixed: with the block checkout and Stripe, a customer whose order was held before payment saw an error although the order had been placed.
 * Fixed: WooCommerce's "New order" email went out for orders MightyShield was holding, so stores that pack and ship from that email could ship an order suspected of fraud. It is now held back until somebody approves the order, and sent then. An order approved before payment sends it once the customer pays.
 * New: staff are emailed to review each held order, with the reason, the rating, what happened to the money, and buttons to approve or deny. It goes to whoever gets the New order email unless you choose otherwise, under WooCommerce > Settings > Emails. An order held after its New order email went out sends a "Stop, do not ship" version. After 25 in an hour you get one pointing at the queue instead.
 * New: a page for reviewing one order that fits a phone. The buttons in the email open it. You sign in and confirm there, so opening or forwarding the email never approves anything.

@@ -27,10 +27,10 @@ do_action( 'woocommerce_email_header', $email_heading, $email ); ?>
     <?php esc_html_e( 'To spare your inbox, orders held in the rest of this hour will not get an email each. They are all in the review queue.', 'mighty-shield' ); ?>
 <?php elseif( $late ) : ?>
     <strong><?php esc_html_e( 'You may already have a New order email for this order. Do not ship it.', 'mighty-shield' ); ?></strong>
-    <?php esc_html_e( 'MightyShield has since put it on hold for suspected fraud.', 'mighty-shield' ); ?>
+    <?php esc_html_e( 'MightyShield has since held it for suspected fraud.', 'mighty-shield' ); ?>
 <?php else : ?>
     <strong><?php esc_html_e( 'Do not ship this order yet.', 'mighty-shield' ); ?></strong>
-    <?php esc_html_e( 'MightyShield put it on hold for suspected fraud. Please approve or deny it.', 'mighty-shield' ); ?>
+    <?php esc_html_e( 'MightyShield is holding it for suspected fraud. Please approve or deny it.', 'mighty-shield' ); ?>
 <?php endif; ?>
 </p>
 

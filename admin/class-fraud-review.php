@@ -6,7 +6,7 @@
  * the AI fraud review is still waiting on, with a count bubble on the menu item
  * (mirroring the way WooCommerce badges Orders with the processing count). The
  * screen only appears when AI fraud detection is enabled, and only lists orders
- * that are on hold and not yet approved or denied — the same "waiting" set the
+ * that are held and not yet approved or denied — the same "waiting" set the
  * per-order Approve/Deny panel keys off. Each row links to the native order
  * screen, where that panel handles the decision.
  *
@@ -132,7 +132,7 @@ class fraud_review {
 
     /**
      * Base wc_get_orders() args for the "waiting to be reviewed" set: flagged by
-     * AI review, on hold, and not yet approved or denied. HPOS-safe.
+     * AI review, held, and not yet approved or denied. HPOS-safe.
      *
      * @since   1.8.1
      *

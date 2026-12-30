@@ -21,8 +21,8 @@ if( $summary ) {
 }
 
 echo $late
-    ? esc_html__( 'You may already have a New order email for this order. Do not ship it. MightyShield has since put it on hold for suspected fraud.', 'mighty-shield' )
-    : esc_html__( 'Do not ship this order yet. MightyShield put it on hold for suspected fraud. Please approve or deny it.', 'mighty-shield' );
+    ? esc_html__( 'You may already have a New order email for this order. Do not ship it. MightyShield has since held it for suspected fraud.', 'mighty-shield' )
+    : esc_html__( 'Do not ship this order yet. MightyShield is holding it for suspected fraud. Please approve or deny it.', 'mighty-shield' );
 
 echo "\n\n";
 

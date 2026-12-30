@@ -63,6 +63,7 @@ $actions = \MightyShield\Includes\actions::CATALOG;
         <div class="nav-title"><?php esc_html_e( 'Working orders', 'mighty-shield' ); ?></div>
         <a href="#order-panel"><?php esc_html_e( 'On an Order', 'mighty-shield' ); ?></a>
         <a href="#review-queue"><?php esc_html_e( 'Fraud Review', 'mighty-shield' ); ?></a>
+        <a href="#needs-review"><?php esc_html_e( 'The Needs Review status', 'mighty-shield' ); ?></a>
         <a href="#review-emails"><?php esc_html_e( 'Emails about held orders', 'mighty-shield' ); ?></a>
         <a href="#woocommerce-app"><?php esc_html_e( 'The WooCommerce App', 'mighty-shield' ); ?></a>
         <a href="#memory"><?php esc_html_e( 'How it learns', 'mighty-shield' ); ?></a>
@@ -400,6 +401,21 @@ $actions = \MightyShield\Includes\actions::CATALOG;
         </ul>
         <p><?php esc_html_e( 'An order leaves the queue the moment you rule on it, whether you do that here or on the order itself. Orders that failed the card checks after paying appear as a warning rather than something to approve or block: the money is already taken and the order is on its way, so the decision is whether to refund and cancel it yourself.', 'mighty-shield' ); ?></p>
 
+        <h2 id="needs-review"><?php esc_html_e( 'The Needs Review status', 'mighty-shield' ); ?></h2>
+        <p><?php esc_html_e( 'An order MightyShield holds gets its own order status, Needs Review. If an order says Needs Review it is being held, and if it says anything else it is not. On hold goes back to meaning what WooCommerce means by it: waiting for the money.', 'mighty-shield' ); ?></p>
+        <ul>
+            <li><strong><?php esc_html_e( 'Getting out of it.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Approve or Block it, cancel it, or refund it. Any other change of status is refused, in wp-admin, in bulk edits and through the API, so moving a held order along by mistake cannot charge the card or tell the customer it is on its way.', 'mighty-shield' ); ?></li>
+            <li><strong><?php esc_html_e( 'After you approve.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'The order goes where it was heading before it was held. A paid order goes to Processing, a bank transfer goes to On hold to wait for the money, and an order held before payment goes to Pending so the customer can pay. WooCommerce sends its usual emails then.', 'mighty-shield' ); ?></li>
+            <li><strong><?php esc_html_e( 'Setting it by hand.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Choose Needs Review on any order, in wp-admin or in the app, to stop it yourself. It joins the Fraud Review queue and stays there until somebody decides, like any other held order.', 'mighty-shield' ); ?></li>
+            <li><strong><?php esc_html_e( 'Stock.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'A held order keeps its stock and its coupon use, the same as an order that is On hold. Cancelling it gives them back.', 'mighty-shield' ); ?></li>
+            <li><strong><?php esc_html_e( 'What the customer sees.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Their account shows the order as Needs Review.', 'mighty-shield' ); ?></li>
+            <li><strong><?php esc_html_e( 'Orders held before version 3.2.0.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Undecided orders that an earlier version left On hold are moved to Needs Review once, in the background, with a note on each. Nobody is emailed about them.', 'mighty-shield' ); ?></li>
+        </ul>
+        <div class="mshield-callout important">
+            <span class="mshield-callout-label"><?php esc_html_e( 'Before you go back to an older version', 'mighty-shield' ); ?></span>
+            <p><?php esc_html_e( 'Deactivate MightyShield first, then install the older version. WooCommerce hides orders whose status it does not recognise, and only MightyShield 3.2.0 and later knows Needs Review. Deactivating puts every held order back On hold with a note, so none go missing. If you activate this version again, the undecided ones return to Needs Review.', 'mighty-shield' ); ?></p>
+        </div>
+
         <h2 id="review-emails"><?php esc_html_e( 'Emails about held orders', 'mighty-shield' ); ?></h2>
         <p><?php esc_html_e( 'WooCommerce\'s New order email tells many stores to pack and ship. MightyShield does not let it go out for an order it is holding. Staff get an email asking them to review the order instead.', 'mighty-shield' ); ?></p>
         <ul>
@@ -410,15 +426,17 @@ $actions = \MightyShield\Includes\actions::CATALOG;
             <li><strong><?php esc_html_e( 'A short wait.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'While a card check or a background AI review could still hold an order, its New order email waits. A card check takes moments. An AI review usually takes under a minute. If it has not finished after ten, the email goes out anyway. Both rely on your site\'s scheduled tasks running.', 'mighty-shield' ); ?></li>
             <li><strong><?php esc_html_e( 'During an attack.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'After 25 review emails in an hour you get one more pointing at the queue, then no more until the hour is up. Every held order is still in the queue.', 'mighty-shield' ); ?></li>
             <li><strong><?php esc_html_e( 'Who gets it.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Whoever gets the New order email. Change that, or the subject, under WooCommerce > Settings > Emails > Order held for fraud review. Turning it off does not bring the New order email back for held orders.', 'mighty-shield' ); ?></li>
+            <li><strong><?php esc_html_e( 'What the customer gets.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'A short receipt saying their order arrived, with no mention of a review. It goes out only when an order is held at checkout, not when one is held later or by hand. Turn it off or reword it under WooCommerce > Settings > Emails > Order received (held for review).', 'mighty-shield' ); ?></li>
         </ul>
-        <p><?php esc_html_e( 'In Observe mode nothing is held, so every New order email goes out as usual. A plugin that prints, texts or emails about new orders by itself is not stopped by any of this.', 'mighty-shield' ); ?></p>
+        <p><?php esc_html_e( 'In Observe mode MightyShield holds nothing, so every New order email goes out as usual. A plugin that prints, texts or emails about new orders by itself is not stopped by any of this.', 'mighty-shield' ); ?></p>
 
         <h2 id="woocommerce-app"><?php esc_html_e( 'The WooCommerce App', 'mighty-shield' ); ?></h2>
         <p><?php esc_html_e( 'MightyShield works alongside the WooCommerce mobile app. The app has no place for a plugin to add buttons, so you approve and deny in your phone\'s browser instead.', 'mighty-shield' ); ?></p>
         <ul>
+            <li><strong><?php esc_html_e( 'Finding held orders.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'They have the status Needs Review. Some screens in the app may show it as needs-review.', 'mighty-shield' ); ?></li>
             <li><strong><?php esc_html_e( 'Reviewing an order.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Open the link in the review email. The same link is in the order\'s notes, which the app shows.', 'mighty-shield' ); ?></li>
             <li><strong><?php esc_html_e( 'Changing the status in the app.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'Moving a held order to Processing or Completed is refused, and nothing about the order changes. Without that, the app could charge the card and tell the customer their order was on its way before anybody had reviewed it. The same goes for shipping software and anything else that uses the WooCommerce API. You can still cancel, refund, edit or add notes.', 'mighty-shield' ); ?></li>
-            <li><strong><?php esc_html_e( 'Notifications.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'The app announces a held order as a new order. That message comes from WooCommerce and cannot be changed, so check for On hold before you ship.', 'mighty-shield' ); ?></li>
+            <li><strong><?php esc_html_e( 'Notifications.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'An order held at checkout is not announced as a new order. One held later, for example by a background AI review, may already have been, and that message cannot be taken back. Check that the order does not say Needs Review before you ship.', 'mighty-shield' ); ?></li>
             <li><strong><?php esc_html_e( 'Signing in.', 'mighty-shield' ); ?></strong> <?php esc_html_e( 'If the bot challenge guards your login form, the app may refuse your password. Sign in through the browser window the app offers, or turn the challenge off for the login form.', 'mighty-shield' ); ?></li>
         </ul>
 
