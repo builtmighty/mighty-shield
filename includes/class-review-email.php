@@ -50,6 +50,13 @@ class review_email {
     private const LONGEST_WAIT = 600;
 
     /**
+     * Counts this hour's review emails.
+     *
+     * @since   3.2.0
+     */
+    private const COUNT_KEY = 'mshield_review_email_count';
+
+    /**
      * Orders whose New order email is waiting for this request to finish.
      *
      * @since   3.2.0
@@ -120,20 +127,57 @@ class review_email {
         if( ! $order instanceof \WC_Order || ! response::is_held( $order ) ) return;
         if( (string) $order->get_meta( self::SENT ) !== '' ) return;
 
+        // An attack is a hundred held orders in ten minutes. After so many in
+        // an hour staff get one email pointing at the queue, then nothing
+        // more; the queue has every order either way.
+        $cap    = max( 1, (int) apply_filters( 'mshield_review_emails_per_hour', 25 ) );
+        $number = self::count_one();
+
+        if( $number > $cap + 1 ) return;
+
+        $summary = $number > $cap;
+
         // This runs inside a checkout or a payment webhook. A mail plugin that
         // throws must not take either of them down.
         try {
-            $sent = self::send( $order );
+            $sent = self::send( $order, $summary );
         } catch( \Throwable $e ) {
             $sent = false;
             wc_get_logger()->error( 'Review email for order #' . $order->get_id() . ' failed: ' . $e->getMessage(), [ 'source' => 'mighty-shield' ] );
         }
 
-        // Only on success, so an order held again later gets another try.
-        if( $sent ) {
+        // Only on success, so an order held again later gets another try. A
+        // summary is not about this order, so it does not count as one.
+        if( $sent && ! $summary ) {
             $order->update_meta_data( self::SENT, gmdate( 'Y-m-d H:i:s' ) );
             $order->save_meta_data();
         }
+
+    }
+
+    /**
+     * Count one more review email, and say which of this hour's it is.
+     *
+     * The hour starts at the first one. Setting the transient afresh each time
+     * would push its expiry along, and a slow trickle would never reset it.
+     *
+     * @since   3.2.0
+     *
+     * @return  int
+     */
+    private static function count_one() {
+
+        $stored = get_transient( self::COUNT_KEY );
+
+        if( ! is_array( $stored ) || time() - $stored['since'] >= HOUR_IN_SECONDS ) {
+            $stored = [ 'since' => time(), 'count' => 0 ];
+        }
+
+        $stored['count']++;
+
+        set_transient( self::COUNT_KEY, $stored, HOUR_IN_SECONDS );
+
+        return $stored['count'];
 
     }
 
@@ -143,13 +187,47 @@ class review_email {
      * @since   3.2.0
      *
      * @param   \WC_Order   $order
+     * @param   bool        $summary    Point at the queue instead of this order.
      * @return  bool
      */
-    private static function send( $order ) {
+    private static function send( $order, $summary ) {
+
+        $email = self::email();
+
+        return $email && $email->trigger( $order, $summary );
+
+    }
+
+    /**
+     * Whether staff will be asked to review an order this action holds.
+     *
+     * @since   3.2.0
+     *
+     * @param   string  $action     Action key.
+     * @return  bool
+     */
+    public static function covers( $action ) {
+
+        if( ! \in_array( $action, [ actions::HOLD_UNPAID, actions::HOLD_AUTHORIZED, actions::HOLD_PAID ], true ) ) return false;
+
+        $email = self::email();
+
+        return $email && $email->is_enabled();
+
+    }
+
+    /**
+     * The review email, as WooCommerce has it configured.
+     *
+     * @since   3.2.0
+     *
+     * @return  email_review_order|null
+     */
+    private static function email() {
 
         $emails = WC()->mailer()->get_emails();
 
-        return isset( $emails[ self::EMAIL ] ) && $emails[ self::EMAIL ]->trigger( $order );
+        return isset( $emails[ self::EMAIL ] ) ? $emails[ self::EMAIL ] : null;
 
     }
 
@@ -199,7 +277,11 @@ class review_email {
         // that never arrives is worse than one that arrives too soon.
         if( ! function_exists( 'as_schedule_single_action' ) || ! function_exists( 'as_unschedule_action' ) ) return false;
 
-        if( ! self::awaiting_card_check( $order ) ) return false;
+        // A background review outlasts this request, so it sends the email
+        // itself when it is done: see ai_async::dequeue().
+        $for_review = (string) $order->get_meta( '_mshield_ai_queued' ) !== '';
+
+        if( ! $for_review && ! self::awaiting_card_check( $order ) ) return false;
 
         $id = $order->get_id();
 
@@ -207,7 +289,7 @@ class review_email {
             if( ! as_schedule_single_action( time() + self::LONGEST_WAIT, self::HOOK, [ $id ], 'mighty-shield' ) ) return false;
         }
 
-        self::$waiting[ $id ] = $id;
+        if( ! $for_review ) self::$waiting[ $id ] = $id;
 
         return true;
 
@@ -243,10 +325,23 @@ class review_email {
         $waiting       = self::$waiting;
         self::$waiting = [];
 
-        foreach( $waiting as $id ) {
-            // Nothing to unschedule means the job has already sent it.
-            if( as_unschedule_action( self::HOOK, [ $id ], 'mighty-shield' ) ) self::send_waiting( $id );
-        }
+        foreach( $waiting as $id ) self::stop_waiting( $id );
+
+    }
+
+    /**
+     * The check is over: send the New order email, if one was waiting for it.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    public static function stop_waiting( $order_id ) {
+
+        if( ! function_exists( 'as_unschedule_action' ) ) return;
+
+        // Nothing to unschedule means nothing waited, or the job sent it.
+        if( as_unschedule_action( self::HOOK, [ (int) $order_id ], 'mighty-shield' ) ) self::send_waiting( (int) $order_id );
 
     }
 

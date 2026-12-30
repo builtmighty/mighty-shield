@@ -610,6 +610,8 @@ function deactivation() {
     wp_clear_scheduled_hook( 'mshield_backfill_batch' );
     if( function_exists( 'as_unschedule_all_actions' ) ) {
         as_unschedule_all_actions( 'mshield_backfill_batch' );
+        // New order emails waiting for a check that will not run now.
+        as_unschedule_all_actions( 'mshield_send_new_order' );
     }
 
 }

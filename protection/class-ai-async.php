@@ -27,6 +27,7 @@ use MightyShield\Includes\exempt;
 use MightyShield\Includes\response;
 use MightyShield\Includes\risk_context;
 use MightyShield\Includes\risk_levels;
+use MightyShield\Includes\review_email;
 use MightyShield\Includes\settings;
 
 defined( 'ABSPATH' ) || exit;
@@ -314,6 +315,9 @@ class ai_async {
         $order->delete_meta_data( '_mshield_ai_queued' );
         $order->delete_meta_data( '_mshield_ai_attempts' );
         $order->save();
+
+        // The New order email was waiting to hear whether the order is held.
+        review_email::stop_waiting( $order->get_id() );
 
     }
 

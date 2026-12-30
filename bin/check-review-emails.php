@@ -160,6 +160,15 @@ class mshield_email_check {
         self::options( $options );
     }
 
+    /** Every order rates High and is held after payment. */
+    public static function rated_low() {
+        self::options( [
+            'mshield_level_high_threshold'     => '100',
+            'mshield_level_rejected_threshold' => '-1',
+            'mshield_level_high_action'        => 'hold_paid',
+        ] );
+    }
+
     /** What happens when the checkout request ends. */
     public static function end_request() {
         if( class_exists( '\MightyShield\Includes\review_email' ) && method_exists( '\MightyShield\Includes\review_email', 'end_of_request' ) ) {
@@ -185,7 +194,7 @@ class mshield_email_check {
     }
 
     public static function subject( $id ) {
-        foreach( self::$sent as $m ) if( $m['id'] === $id ) return $m['subject'];
+        foreach( array_reverse( self::$sent ) as $m ) if( $m['id'] === $id ) return $m['subject'];
         return '';
     }
 
@@ -428,7 +437,108 @@ $checks = [
         $c::same( 'held before payment', 'yes', $f->get_meta( '_mshield_detained' ) );
         $c::same( 'left in the queue', '', (string) $f->get_meta( '_mshield_ai_queued' ) );
         $c::same( 'status', 'on-hold', $f->get_status() );
-        $c::same( 'review emails', 1, $c::count( 'mshield_review_order' ) );
+        $c::end_request();
+        $c::emails( 0, 1 );
+    },
+
+    'ai-holds-paid' => function() use ( $c ) {
+        $c::ai( 40 );
+        $c::options( [ 'mshield_level_high_action' => 'hold_paid' ] );
+        $o = $c::order();
+        ai_async::queue( $o );
+        $o->payment_complete();
+        $c::end_request();
+        $c::emails( 0, 0, 'before the review:' );
+        ai_async::run( $o->get_id() );
+        $c::same( 'status', 'on-hold', $c::status( $o ) );
+        $c::emails( 0, 1, 'after the review:' );
+    },
+
+    'ai-passes' => function() use ( $c ) {
+        $c::ai( 90 );
+        $o = $c::order();
+        ai_async::queue( $o );
+        $o->payment_complete();
+        $c::end_request();
+        $c::emails( 0, 0, 'before the review:' );
+        ai_async::run( $o->get_id() );
+        $c::emails( 1, 0, 'after the review:' );
+        $c::same( 'fallback jobs left', false, as_next_scheduled_action( 'mshield_send_new_order', [ $o->get_id() ] ) );
+    },
+
+    // Reviewed before the customer paid: WooCommerce sends it on payment.
+    'ai-passes-unpaid' => function() use ( $c ) {
+        $c::ai( 90 );
+        $o = $c::order( 'stripe' );
+        ai_async::queue( $o );
+        ai_async::run( $o->get_id() );
+        $c::emails( 0, 0, 'before payment:' );
+        wc_get_order( $o->get_id() )->payment_complete();
+        $c::end_request();
+        $c::emails( 1, 0, 'after payment:' );
+    },
+
+    'ai-stripe' => function() use ( $c ) {
+        $c::ai( 90 );
+        $o = $c::order( 'stripe' );
+        ai_async::queue( $o );
+        $o->payment_complete();
+        $c::stripe_answers( $o, 'pass' );
+        $c::end_request();
+        $c::emails( 0, 0, 'before the review:' );
+        ai_async::run( $o->get_id() );
+        $c::emails( 1, 0, 'after the review:' );
+    },
+
+    'ai-never-finishes' => function() use ( $c ) {
+        $c::ai( 40 );
+        $c::options( [ 'mshield_level_high_action' => 'hold_paid' ] );
+        $o = $c::order();
+        ai_async::queue( $o );
+        $o->payment_complete();
+        $c::end_request();
+        $at = as_next_scheduled_action( 'mshield_send_new_order', [ $o->get_id() ] );
+        $c::same( 'fallback within 10 minutes', true, is_int( $at ) && $at <= time() + 600 );
+        as_unschedule_action( 'mshield_send_new_order', [ $o->get_id() ] );
+        do_action( 'mshield_send_new_order', $o->get_id() );
+        $c::emails( 1, 0, 'after 10 minutes:' );
+        ai_async::run( $o->get_id() );
+        $c::emails( 1, 1, 'reviewed late:' );
+        $c::same( 'a stop', true, stripos( $c::subject( 'mshield_review_order' ), 'do not ship' ) !== false );
+    },
+
+    'flood' => function() use ( $c ) {
+        for( $i = 1; $i <= 25; $i++ ) $c::hold_unpaid( $c::order() );
+        $c::emails( 0, 25, '25 holds:' );
+        $c::hold_unpaid( $c::order() );
+        $c::emails( 0, 26, '26 holds:' );
+        $c::same( 'the last is a summary', true, stripos( $c::subject( 'mshield_review_order' ), 'many orders' ) !== false );
+        $c::hold_unpaid( $c::order() );
+        $c::emails( 0, 26, '27 holds:' );
+    },
+
+    'one-email-not-two' => function() use ( $c ) {
+        $c::rated_low();
+        $o = $c::order();
+        do_action( 'woocommerce_checkout_order_processed', $o->get_id(), [], $o );
+        wc_get_order( $o->get_id() )->payment_complete();
+        $c::end_request();
+        $c::emails( 0, 1 );
+        $c::same( 'rating alerts', 0, $c::count( 'plain' ) );
+    },
+
+    'review-email-off' => function() use ( $c ) {
+        $c::rated_low();
+        $email = WC()->mailer()->get_emails()['MShield_Email_Review_Order'];
+        $was   = $email->enabled;
+        $email->enabled = 'no';
+        $o = $c::order();
+        do_action( 'woocommerce_checkout_order_processed', $o->get_id(), [], $o );
+        wc_get_order( $o->get_id() )->payment_complete();
+        $c::end_request();
+        $email->enabled = $was;
+        $c::emails( 0, 0 );
+        $c::same( 'rating alerts', 1, $c::count( 'plain' ) );
     },
 
     'stripe-observe' => function() use ( $c ) {

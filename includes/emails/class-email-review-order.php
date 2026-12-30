@@ -23,6 +23,13 @@ class email_review_order extends \WC_Email {
     private $late = false;
 
     /**
+     * Whether this is the one that stands in for the rest of the hour's.
+     *
+     * @since   3.2.0
+     */
+    private $summary = false;
+
+    /**
      * Construct.
      *
      * @since   3.2.0
@@ -52,6 +59,8 @@ class email_review_order extends \WC_Email {
      */
     public function get_default_subject() {
 
+        if( $this->summary ) return __( '[{site_title}]: Many orders held for review. Check the queue', 'mighty-shield' );
+
         return $this->late
             ? __( '[{site_title}]: Stop, do not ship order #{order_number}. It needs review', 'mighty-shield' )
             : __( '[{site_title}]: Review needed: order #{order_number}', 'mighty-shield' );
@@ -67,6 +76,8 @@ class email_review_order extends \WC_Email {
      */
     public function get_default_heading() {
 
+        if( $this->summary ) return __( 'Many orders are being held', 'mighty-shield' );
+
         return $this->late
             ? __( 'Stop, do not ship order #{order_number}', 'mighty-shield' )
             : __( 'Review needed: order #{order_number}', 'mighty-shield' );
@@ -75,7 +86,7 @@ class email_review_order extends \WC_Email {
 
     /**
      * A store's own subject replaces the ordinary one only. The stop has to
-     * read as a stop.
+     * read as a stop, and the summary is not about one order.
      *
      * @since   3.2.0
      *
@@ -83,7 +94,7 @@ class email_review_order extends \WC_Email {
      */
     public function get_subject() {
 
-        return $this->late ? $this->format_string( $this->get_default_subject() ) : parent::get_subject();
+        return $this->late || $this->summary ? $this->format_string( $this->get_default_subject() ) : parent::get_subject();
 
     }
 
@@ -96,7 +107,7 @@ class email_review_order extends \WC_Email {
      */
     public function get_heading() {
 
-        return $this->late ? $this->format_string( $this->get_default_heading() ) : parent::get_heading();
+        return $this->late || $this->summary ? $this->format_string( $this->get_default_heading() ) : parent::get_heading();
 
     }
 
@@ -139,14 +150,16 @@ class email_review_order extends \WC_Email {
      * @since   3.2.0
      *
      * @param   \WC_Order   $order
+     * @param   bool        $summary    Point at the queue instead of this order.
      * @return  bool        Whether it was sent.
      */
-    public function trigger( $order ) {
+    public function trigger( $order, $summary = false ) {
 
         $this->setup_locale();
 
         $this->object                         = $order;
-        $this->late                           = $order->get_new_order_email_sent();
+        $this->summary                        = $summary;
+        $this->late                           = ! $summary && $order->get_new_order_email_sent();
         $this->placeholders['{order_number}'] = $order->get_order_number();
 
         $sent = $this->is_enabled() && $this->get_recipient()
@@ -176,7 +189,11 @@ class email_review_order extends \WC_Email {
         $url   = '';
 
         // No order on WooCommerce's settings screen or in its preview.
-        if( $order instanceof \WC_Order ) {
+        if( $this->summary ) {
+
+            $url = fraud_review::queue_url();
+
+        } elseif( $order instanceof \WC_Order ) {
 
             $row   = rescore::stored( $order );
             $url   = fraud_review::order_url( $order );
@@ -195,6 +212,7 @@ class email_review_order extends \WC_Email {
         return [
             'order'              => $order,
             'late'               => $this->late,
+            'summary'            => $this->summary,
             'facts'              => array_filter( $facts ),
             'url'                => $url,
             'email_heading'      => $this->get_heading(),

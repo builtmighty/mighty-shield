@@ -133,6 +133,8 @@ if( function_exists( 'as_unschedule_all_actions' ) ) {
     as_unschedule_all_actions( 'mshield_ai_review_order' );
     // A back-catalogue rating still in progress.
     as_unschedule_all_actions( 'mshield_backfill_batch' );
+    // New order emails still waiting for a check.
+    as_unschedule_all_actions( 'mshield_send_new_order' );
 }
 
 // Network options, which live once for the whole network rather than per site.

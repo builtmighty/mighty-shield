@@ -8,6 +8,7 @@
  * @since   3.2.0
  *
  * @var     bool        $late                   The New order email already went out.
+ * @var     bool        $summary                Many orders are held: point at the queue, not at one.
  * @var     array       $facts                  Label => value.
  * @var     string      $url                    The review page.
  * @var     string      $email_heading
@@ -21,7 +22,10 @@ $button = 'display:inline-block;margin:0 8px 8px 0;padding:12px 22px;border-radi
 do_action( 'woocommerce_email_header', $email_heading, $email ); ?>
 
 <p>
-<?php if( $late ) : ?>
+<?php if( $summary ) : ?>
+    <strong><?php esc_html_e( 'MightyShield is holding more orders than usual, which can mean your store is under attack.', 'mighty-shield' ); ?></strong>
+    <?php esc_html_e( 'To spare your inbox, orders held in the rest of this hour will not get an email each. They are all in the review queue.', 'mighty-shield' ); ?>
+<?php elseif( $late ) : ?>
     <strong><?php esc_html_e( 'You may already have a New order email for this order. Do not ship it.', 'mighty-shield' ); ?></strong>
     <?php esc_html_e( 'MightyShield has since put it on hold for suspected fraud.', 'mighty-shield' ); ?>
 <?php else : ?>
@@ -39,7 +43,11 @@ do_action( 'woocommerce_email_header', $email_heading, $email ); ?>
 <?php endforeach; ?>
 </table>
 
-<?php if( $url !== '' ) : ?>
+<?php if( $summary ) : ?>
+<p>
+    <a href="<?php echo esc_url( $url ); ?>" style="<?php echo esc_attr( $button ); ?>background-color:#1a7f37;"><?php esc_html_e( 'Open the review queue', 'mighty-shield' ); ?></a>
+</p>
+<?php elseif( $url !== '' ) : ?>
 <p>
     <a href="<?php echo esc_url( $url ); ?>" style="<?php echo esc_attr( $button ); ?>background-color:#1a7f37;"><?php esc_html_e( 'Approve', 'mighty-shield' ); ?></a>
     <a href="<?php echo esc_url( $url ); ?>" style="<?php echo esc_attr( $button ); ?>background-color:#c62f31;"><?php esc_html_e( 'Deny', 'mighty-shield' ); ?></a>

@@ -39,6 +39,7 @@ use MightyShield\Includes\ip_data;
 use MightyShield\Includes\risk_context;
 use MightyShield\Includes\risk_levels;
 use MightyShield\Includes\response;
+use MightyShield\Includes\review_email;
 use MightyShield\Includes\actions;
 use MightyShield\Includes\rescore;
 use MightyShield\Includes\backfill;
@@ -680,7 +681,12 @@ class risk_recorder {
         // is allowlisted -- and the last two are precisely the cases a
         // merchant tuning their thresholds needs to see. Putting this after
         // dispatch() would have made it unreachable in exactly those cases.
-        response::maybe_alert( $order, $verdict );
+        //
+        // Except an order about to be held, which has an email of its own that
+        // says more. Two about one order is how both get ignored.
+        $will_hold = $enforcing && ! $exempt && review_email::covers( $resolved );
+
+        if( ! $will_hold ) response::maybe_alert( $order, $verdict );
 
         // The verdict is on record and visible on the order. The allowlist
         // stops here, at the one place that acts on it.

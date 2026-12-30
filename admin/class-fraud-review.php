@@ -378,6 +378,19 @@ class fraud_review {
     }
 
     /**
+     * Where the whole queue is.
+     *
+     * @since   3.2.0
+     *
+     * @return  string
+     */
+    public static function queue_url() {
+
+        return admin_url( 'admin.php?page=' . self::SLUG );
+
+    }
+
+    /**
      * Where one order is reviewed.
      *
      * Carries no nonce and no action: it goes out in emails, which are
@@ -390,7 +403,7 @@ class fraud_review {
      */
     public static function order_url( $order ) {
 
-        return admin_url( 'admin.php?page=' . self::SLUG . '&order_id=' . $order->get_id() );
+        return self::queue_url() . '&order_id=' . $order->get_id();
 
     }
 
@@ -411,7 +424,7 @@ class fraud_review {
 
         admin_page::shell_open( [
             'nav'  => false,
-            'back' => [ admin_url( 'admin.php?page=' . self::SLUG ), __( 'All orders waiting for review', 'mighty-shield' ) ],
+            'back' => [ self::queue_url(), __( 'All orders waiting for review', 'mighty-shield' ) ],
         ] );
 
         echo '<div class="mshield-card mshield-review">';

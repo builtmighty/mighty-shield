@@ -13,6 +13,13 @@ defined( 'ABSPATH' ) || exit;
 
 echo esc_html( wp_strip_all_tags( $email_heading ) ) . "\n\n";
 
+if( $summary ) {
+
+    echo esc_html__( 'MightyShield is holding more orders than usual, which can mean your store is under attack. To spare your inbox, orders held in the rest of this hour will not get an email each. They are all in the review queue:', 'mighty-shield' ) . "\n" . esc_url_raw( $url ) . "\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- plain text
+    return;
+
+}
+
 echo $late
     ? esc_html__( 'You may already have a New order email for this order. Do not ship it. MightyShield has since put it on hold for suspected fraud.', 'mighty-shield' )
     : esc_html__( 'Do not ship this order yet. MightyShield put it on hold for suspected fraud. Please approve or deny it.', 'mighty-shield' );
