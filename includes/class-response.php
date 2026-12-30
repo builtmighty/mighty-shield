@@ -440,6 +440,25 @@ class response {
     }
 
     /**
+     * Hold an order before payment, for a caller that answers the shopper itself.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  string      Where to send the shopper.
+     */
+    public static function detain_here( $order ) {
+
+        self::mark_detained( $order, '' );
+
+        if( function_exists( 'wc_empty_cart' ) ) wc_empty_cart();
+
+        /** This filter is documented in end_classic(). */
+        return apply_filters( 'mshield_detained_redirect', $order->get_checkout_order_received_url(), $order );
+
+    }
+
+    /**
      * Send the shopper to the order received page, before WooCommerce gets to
      * the payment.
      *
@@ -526,6 +545,7 @@ class response {
 
         // Marked now, in case something fails before the handler below runs. The
         // order stays Pending then, and the customer can pay it from their account.
+        self::ask_again( $order );
         $order->update_meta_data( '_mshield_hold', 'paid' );
 
         // Even then, because a free trial can turn out to need a card once
@@ -622,7 +642,10 @@ class response {
      */
     private static function mark_detained( $order, $reason ) {
 
-        $note = __( 'MightyShield: held for review before payment. No charge has been attempted and the payment processor was never contacted.', 'mighty-shield' );
+        // Another try at an order whose first card did reach the processor.
+        $note = (string) $order->get_meta( '_mshield_hold' ) === 'authorized' || (string) $order->get_meta( '_payment_intent_id' ) !== ''
+            ? __( 'MightyShield: held for review before payment. The customer tried to pay again, and that payment was stopped before it reached the payment processor.', 'mighty-shield' )
+            : __( 'MightyShield: held for review before payment. No charge has been attempted and the payment processor was never contacted.', 'mighty-shield' );
 
         if( $reason !== '' ) {
             $note .= ' ' . $reason;
@@ -630,7 +653,9 @@ class response {
 
         $order->update_meta_data( '_mshield_detained', 'yes' );
         $order->update_meta_data( '_mshield_flagged', 'detained' );
-        // From an earlier try whose card was declined, or detain_store_api().
+        // From an earlier try whose card was declined, or detain_store_api(). One
+        // that is still waiting for the customer's bank must not go through now.
+        ai_capture::close_prompt( $order );
         $order->delete_meta_data( '_mshield_hold' );
         $order->add_order_note( $note );
 
@@ -912,6 +937,27 @@ class response {
     }
 
     /**
+     * Clear an approval that was given before payment.
+     *
+     * Whoever gave it could not have known what the card would turn out to be.
+     * That needs a fresh decision. Once only: approving it again releases this
+     * hold and settles it.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     */
+    private static function ask_again( $order ) {
+
+        if( ! self::is_deciding()
+            && (string) $order->get_meta( '_mshield_detained' ) === 'released'
+            && (string) $order->get_meta( '_mshield_hold' ) === '' ) {
+            $order->update_meta_data( '_mshield_review', '' );
+        }
+
+    }
+
+    /**
      * Take the payment in full, then hold the order before fulfilment.
      *
      * The status change has to wait for the payment — holding the order any
@@ -929,15 +975,7 @@ class response {
 
         if( ! is_a( $order, 'WC_Order' ) ) return false;
 
-        // Approved before payment, so whoever approved it could not have known
-        // what the card would turn out to be. That needs a fresh decision. Once
-        // only: approving it again releases this hold and settles it.
-        if( ! self::is_deciding()
-            && (string) $order->get_meta( '_mshield_detained' ) === 'released'
-            && (string) $order->get_meta( '_mshield_hold' ) === '' ) {
-            $order->update_meta_data( '_mshield_review', '' );
-        }
-
+        self::ask_again( $order );
         $order->update_meta_data( '_mshield_hold', 'paid' );
         $order->update_meta_data( '_mshield_flagged', 'risk_hold' );
         // Nothing about the money: a card has not been charged yet when this is

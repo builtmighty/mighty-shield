@@ -88,7 +88,14 @@ class mshield_email_check {
         }
     }
 
+    /** The block checkout's payment hook as a new request finds it: holding an order before payment clears it. */
+    private static $payment_hook = null;
+
     public static function reset() {
+        global $wp_filter;
+        $hook = 'woocommerce_rest_checkout_process_payment_with_context';
+        if( self::$payment_hook === null ) self::$payment_hook = clone $wp_filter[ $hook ];
+        $wp_filter[ $hook ] = clone self::$payment_hook;
         self::$sent = [];
         foreach( array_keys( self::$options ) as $key ) self::$options[ $key ] = null;
         self::$options  = array_filter( self::$options );
@@ -1793,22 +1800,138 @@ $checks = [
     },
     // The pay page is a request of its own, with nothing set up for it.
     'reserved-on-the-pay-page' => function() use ( $c ) {
-        $asked = 0;
-        add_filter( 'mshield_ai_authorize_only', $count = function( $done ) use ( &$asked ) { $asked++; return $done; } );
-        $o = $c::order( 'stripe' );
-        do_action( 'woocommerce_before_pay_action', $o );
-        $c::same( 'an ordinary order', 0, $asked );
+        // Nothing is arranged first: another request, and a gateway that charges
+        // before WooCommerce's own pay form is sent.
+        $asks = function( $o ) {
+            return [
+                apply_filters( 'wc_stripe_payment_intent_args', [ 'capture_method' => 'automatic' ], $o )['capture_method'],
+                apply_filters( 'wc_stripe_generate_create_intent_request', [ 'capture_method' => 'automatic' ], $o, null )['capture_method'],
+                apply_filters( 'wc_square_credit_card_perform_credit_card_charge', true, $o ),
+                apply_filters( 'wc_square_credit_card_perform_credit_card_authorization', false, $o ),
+            ];
+        };
+        $charges  = [ 'automatic', 'automatic', true, false ];
+        $reserves = [ 'manual', 'manual', false, true ];
+        $o = $c::order( 'stripe_cc' );
+        $c::same( 'an ordinary order', $charges, $asks( $o ) );
         $o->update_meta_data( '_mshield_hold', 'authorized' );
         $o->save();
-        do_action( 'woocommerce_before_pay_action', $o );
-        remove_filter( 'mshield_ai_authorize_only', $count );
-        $c::same( 'one to be reserved', 1, $asked );
+        $c::same( 'one to be reserved, whoever takes the payment', $reserves, $asks( $o ) );
         // Mid 3-D Secure, the gateway leaves this out because Stripe will not have it changed.
-        $o = $c::order( 'stripe_cc' );
-        \MightyShield\Includes\ai_capture::force_auth_only( $o );
-        $c::same( 'new payment', [ 'capture_method' => 'manual' ], apply_filters( 'wc_stripe_payment_intent_args', [ 'capture_method' => 'automatic' ], $o ) );
         $c::same( 'payment under way', [], apply_filters( 'wc_stripe_payment_intent_args', [], $o ) );
-        \MightyShield\Includes\ai_capture::teardown();
+        $o->update_meta_data( '_mshield_review', 'clean' );
+        $o->save();
+        $c::same( 'marked clean since', $charges, $asks( $o ) );
+    },
+    'cannot-reserve-on-the-pay-page' => function() use ( $c ) {
+        $due = function() use ( $c ) {
+            $o = $c::order( 'stripe' );
+            $o->update_meta_data( '_mshield_hold', 'authorized' );
+            $o->save();
+            return $o;
+        };
+        $end = function() { throw new \Exception( 'ended' ); };
+        // WooCommerce's pay form, with another method chosen.
+        foreach( [ 'cod' => 'needs-review', 'stripe' => 'pending' ] as $method => $status ) {
+            $o = $due();
+            $_POST['payment_method'] = $method;
+            add_filter( 'mshield_detained_redirect', $end );
+            try { do_action( 'woocommerce_before_pay_action', $o ); } catch( \Exception $e ) {}
+            remove_filter( 'mshield_detained_redirect', $end );
+            unset( $_POST['payment_method'] );
+            $c::same( "pay form, $method", $status, $c::status( $o ) );
+        }
+        // Payment Plugins for Stripe's own pay route.
+        foreach( [ 'stripe_klarna' => 'needs-review', 'stripe_cc' => 'pending' ] as $method => $status ) {
+            $o      = $due();
+            $answer = apply_filters( 'wc_stripe_process_payment_result', null, $o, (object) [ 'id' => $method ] );
+            $c::same( "pay route, $method", $status, $c::status( $o ) );
+            $c::same( "pay route answer, $method", $status === 'pending' ? null : 'success', $answer['result'] ?? null );
+        }
+        // The block checkout's pay route.
+        foreach( [ 'cod' => 'needs-review', 'stripe' => 'pending' ] as $method => $status ) {
+            global $wp_filter;
+            $hook = 'woocommerce_rest_checkout_process_payment_with_context';
+            $kept = isset( $wp_filter[ $hook ] ) ? clone $wp_filter[ $hook ] : null;
+            $paid = 0;
+            // The gateways' own handlers want WooCommerce's real payment context.
+            foreach( array_keys( $wp_filter[ $hook ]->callbacks ?? [] ) as $priority ) if( $priority !== PHP_INT_MIN ) remove_all_actions( $hook, $priority );
+            add_action( $hook, function() use ( &$paid ) { $paid++; }, 5 );
+            $o      = $due();
+            $result = new class { public function set_redirect_url( $u ) {} public function set_status( $s ) {} };
+            do_action_ref_array( $hook, [ (object) [ 'order' => $o, 'payment_method' => $method ], &$result ] );
+            if( $kept ) $wp_filter[ $hook ] = $kept; else unset( $wp_filter[ $hook ] );
+            $c::same( "block pay route, $method", $status, $c::status( $o ) );
+            $c::same( "block pay route, gateway asked, $method", $status === 'pending' ? 1 : 0, $paid );
+        }
+    },
+    'open-prompt-is-closed' => function() use ( $c ) {
+        if( class_exists( 'WC_Stripe_Gateway' ) ) return;
+        eval( 'class WC_Stripe_Gateway { public static $intent; public static $cancelled = []; public $paymentIntents;
+            public static function load() { $me = new self(); $me->paymentIntents = $me; return $me; }
+            public function mode( $o ) { return $this; }
+            public function retrieve( $id ) { return self::$intent; }
+            public function cancel( $id ) { self::$cancelled[] = $id; return self::$intent; } }' );
+        $try = function( $status, $capture, $do ) use ( $c ) {
+            WC_Stripe_Gateway::$cancelled = [];
+            WC_Stripe_Gateway::$intent    = (object) [ 'id' => 'pi_check', 'status' => $status, 'capture_method' => $capture ];
+            $o = $c::order( 'stripe_cc' );
+            $o->update_meta_data( '_payment_intent_id', 'pi_check' );
+            $o->update_meta_data( '_mshield_hold', 'authorized' );
+            $o->save();
+            $do( $o );
+            return count( WC_Stripe_Gateway::$cancelled );
+        };
+        $pay  = function( $o ) { apply_filters( 'wc_stripe_process_payment_result', null, $o, (object) [ 'id' => 'stripe_cc' ] ); };
+        $hold = function( $o ) use ( $c ) { $c::hold_unpaid( $o ); };
+        $c::same( 'to be reserved, prompt would charge', 1, $try( 'requires_action', 'automatic', $pay ) );
+        $c::same( 'to be reserved, prompt reserves', 0, $try( 'requires_action', 'manual', $pay ) );
+        $c::same( 'to be reserved, declined', 0, $try( 'requires_payment_method', 'automatic', $pay ) );
+        $c::same( 'held before payment, prompt reserves', 1, $try( 'requires_action', 'manual', $hold ) );
+        $c::same( 'held before payment, prompt would charge', 1, $try( 'requires_action', 'automatic', $hold ) );
+        $c::same( 'held before payment, declined', 0, $try( 'requires_payment_method', 'manual', $hold ) );
+    },
+    'firewall-ignores-capitals' => function() use ( $c ) {
+        $classes = [ '\MightyShield\Firewall\ip_blocklist', '\MightyShield\Firewall\api_firewall' ];
+        foreach( $classes as $class ) {
+            $patterns = ( new ReflectionClass( $class ) )->getConstant( 'PROTECTED_PATTERNS' );
+            foreach( [ '/wc/store/v1/checkout', '/WC/Store/V1/Checkout', '/wc/STORE/cart/add-item' ] as $route ) {
+                $c::same( "$class $route", true, (bool) array_filter( $patterns, function( $p ) use ( $route ) { return preg_match( $p, $route ); } ) );
+            }
+            $c::same( "$class products", false, (bool) array_filter( $patterns, function( $p ) { return preg_match( $p, '/wc/store/v1/products' ); } ) );
+        }
+    },
+    'pay-route-does-not-tell' => function() use ( $c ) {
+        $o = $c::order( 'stripe_cc' );
+        apply_filters( 'wc_stripe_order_pay_can_process', true, $o );
+        $c::same( 'an ordinary order', 'Needs Review', wc_get_order_status_name( 'needs-review' ) );
+        $c::hold_unpaid( $o );
+        apply_filters( 'wc_stripe_order_pay_can_process', false, wc_get_order( $o->get_id() ) );
+        $c::same( 'a held one', 'On hold', wc_get_order_status_name( 'needs-review' ) );
+        \MightyShield\Includes\hold::page_starts( '', false );
+    },
+    'blocked-before-the-ai' => function() use ( $c ) {
+        $c::ai( 5 );
+        $o = $c::order();
+        $o->update_meta_data( '_mshield_ai_queued', time() );
+        $o->save();
+        $c::hold_unpaid( $o );
+        $c::decide( $o, 'block' );
+        $c::same( 'blocked', 'cancelled', $c::status( $o ) );
+        $notes = count( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ) );
+        \MightyShield\Protection\ai_async::run( $o->get_id() );
+        $o = wc_get_order( $o->get_id() );
+        $c::same( 'new notes', 0, count( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ) ) - $notes );
+        $c::same( 'asked the AI', '', (string) $o->get_meta( '_mshield_ai_rating' ) );
+        $c::same( 'out of the queue', '', (string) $o->get_meta( '_mshield_ai_queued' ) );
+    },
+    'approved-then-stopped-short' => function() use ( $c ) {
+        $o = $c::parcel();
+        $c::hold_unpaid( $o );
+        $c::decide( $o, 'approve' );
+        response::detain_store_api( wc_get_order( $o->get_id() ), 'Check.' );
+        wc_get_order( $o->get_id() )->payment_complete( 'x' );
+        $c::same( 'paid elsewhere', 'needs-review', $c::status( $o ) );
     },
     'decided-while-the-ai-answers' => function() use ( $c ) {
         $c::ai( 40 );

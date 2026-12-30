@@ -810,6 +810,7 @@ function load() {
     // the hold has to be waiting in all of them. It reads the order's own
     // meta, so it does nothing to an order that was not held.
     \MightyShield\Includes\hold::register();
+    \MightyShield\Includes\ai_capture::init();
 
     // The WooCommerce app and other API users, stopped before the change
     // rather than after it.

@@ -139,7 +139,11 @@ class hold {
 
         add_filter( 'rest_post_dispatch', [ __CLASS__, 'hide_from_shopper' ], 10, 3 );
 
-        add_action( 'woocommerce_before_pay_action', [ __CLASS__, 'reserve_again' ] );
+        // Every way a customer can pay for an order that already exists.
+        add_action( 'woocommerce_before_pay_action', [ __CLASS__, 'pay_form' ] );
+        add_action( 'woocommerce_rest_checkout_process_payment_with_context', [ __CLASS__, 'pay_block' ], PHP_INT_MIN, 2 );
+        add_filter( 'wc_stripe_process_payment_result', [ __CLASS__, 'pay_stripe_cc' ], 1, 3 );
+        add_filter( 'wc_stripe_order_pay_can_process', [ __CLASS__, 'pay_refused' ], PHP_INT_MAX, 2 );
 
         // Last, so nothing changes the status after this has looked at it.
         add_action( 'woocommerce_before_order_object_save', [ __CLASS__, 'before_save' ], PHP_INT_MAX );
@@ -338,18 +342,100 @@ class hold {
     }
 
     /**
-     * Reserve the card a customer tries on the pay page, when the one before
-     * it was to be reserved and was declined.
+     * Whether an order is to be reserved, and this gateway can only charge.
      *
-     * Reserving is arranged for one request, and paying from there is another.
+     * It is then held before payment instead, as it is at checkout. The gateway
+     * can be another one than at checkout: the customer's first card was
+     * declined, and they chose something else.
+     *
+     * @since   3.2.0
+     *
+     * @param   mixed   $order
+     * @param   string  $gateway
+     * @return  bool
+     */
+    private static function cannot_reserve( $order, $gateway ) {
+
+        // Read again: the gateway may have loaded its copy before the rating.
+        $order = $order instanceof \WC_Order ? wc_get_order( $order->get_id() ) : null;
+
+        return $order instanceof \WC_Order && ai_capture::to_reserve( $order ) && ! ai_capture::force_auth_only( $order, $gateway );
+
+    }
+
+    /**
+     * A customer pays from WooCommerce's pay page.
      *
      * @since   3.2.0
      *
      * @param   \WC_Order   $order
      */
-    public static function reserve_again( $order ) {
+    public static function pay_form( $order ) {
 
-        if( (string) $order->get_meta( '_mshield_hold' ) === 'authorized' && ! self::is_placed( $order ) ) ai_capture::force_auth_only( $order );
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce has checked its own nonce before this hook
+        $gateway = isset( $_POST['payment_method'] ) && is_string( $_POST['payment_method'] ) ? wc_clean( wp_unslash( $_POST['payment_method'] ) ) : '';
+
+        if( $gateway !== '' && self::cannot_reserve( $order, $gateway ) ) response::detain_classic( $order );
+
+    }
+
+    /**
+     * A customer pays through the block checkout, for a new order or an old one.
+     *
+     * @since   3.2.0
+     *
+     * @param   object  $context    PaymentContext.
+     * @param   object  $result     PaymentResult, passed by reference.
+     */
+    public static function pay_block( $context, &$result ) {
+
+        if( ! self::cannot_reserve( $context->order, (string) $context->payment_method ) ) return;
+
+        remove_all_actions( 'woocommerce_rest_checkout_process_payment_with_context' );
+        response::store_api_payment_result( $context, $result );
+
+    }
+
+    /**
+     * A customer pays through Payment Plugins for Stripe, which has a pay route
+     * of its own and has taken the money before WooCommerce hears about it.
+     *
+     * @since   3.2.0
+     *
+     * @param   mixed       $result     Null, for the plugin to go on and pay.
+     * @param   \WC_Order   $order
+     * @param   object      $gateway
+     * @return  mixed
+     */
+    public static function pay_stripe_cc( $result, $order, $gateway ) {
+
+        if( $result !== null || ! $order instanceof \WC_Order ) return $result;
+
+        if( self::cannot_reserve( $order, (string) $gateway->id ) ) return [ 'result' => 'success', 'redirect' => response::detain_here( $order ) ];
+
+        $stored = wc_get_order( $order->get_id() );
+        if( $stored instanceof \WC_Order && ai_capture::to_reserve( $stored ) ) ai_capture::close_prompt( $stored, true );
+
+        return $result;
+
+    }
+
+    /**
+     * Payment Plugins for Stripe is about to refuse a payment for a held order,
+     * and to say what its status is.
+     *
+     * @since   3.2.0
+     *
+     * @param   bool        $can
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    public static function pay_refused( $can, $order ) {
+
+        // Nothing else happens in this request, so no note can pick it up.
+        if( ! $can && self::is_held( $order ) ) self::$on_a_page = true;
+
+        return $can;
 
     }
 

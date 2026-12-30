@@ -6,12 +6,14 @@
  * forcing a single order to authorize without capturing, capturing that
  * authorization later, and voiding it.
  *
- * Every filter is scoped to one order ID and torn down after payment, so
- * nothing leaks into another order in the same request.
+ * The gateways' filters are always registered, and each asks the order it is
+ * given whether it is to be reserved. Arranging that per request missed the
+ * customer who tries a second card later, on a page or a route of the gateway's
+ * own.
  *
- * IMPORTANT: force_auth_only() only reports that the filters were registered.
- * It cannot know the gateway honored them, which is why is_authorized() reads
- * the gateway's OWN captured-state meta rather than trusting our own.
+ * IMPORTANT: force_auth_only() only reports that a gateway can be asked. It
+ * cannot know the gateway honored it, which is why is_authorized() reads the
+ * gateway's OWN captured-state meta rather than trusting our own.
  *
  * @package MightyShield
  * @since   1.8.0
@@ -21,20 +23,6 @@ namespace MightyShield\Includes;
 defined( 'ABSPATH' ) || exit;
 
 class ai_capture {
-
-    /**
-     * Order ID currently being forced to authorize-only.
-     *
-     * @since   1.8.0
-     */
-    private static $order_id = 0;
-
-    /**
-     * Registered teardown callbacks.
-     *
-     * @since   1.8.0
-     */
-    private static $teardown = [];
 
     /**
      * Gateways running the SkyVerge Payment Gateway Framework.
@@ -129,153 +117,106 @@ class ai_capture {
     }
 
     /**
-     * Force an order to authorize without capturing.
+     * Ask every gateway that can to reserve the orders that are to be reserved.
+     *
+     * @since   3.2.0
+     */
+    public static function init() {
+
+        // Payment Plugins for Stripe.
+        add_filter( 'wc_stripe_payment_intent_args', function( $args, $order = null ) {
+            // Left out while a 3-D Secure prompt is open, when Stripe does not
+            // take a change to it. close_prompt() has seen to that one.
+            if( isset( $args['capture_method'] ) && self::is_target( $order ) ) $args['capture_method'] = 'manual';
+            return $args;
+        }, 10, 2 );
+
+        // Stripe 11 runs this same filter for SetupIntents (a card saved for a
+        // free trial or a zero-total order), with a fourth argument saying so.
+        // A SetupIntent has nothing to capture and Stripe rejects
+        // capture_method on one, which failed exactly the checkout the reviewer
+        // had decided to hold.
+        add_filter( 'wc_stripe_generate_create_intent_request', function( $request, $order = null, $prepared_source = null, $is_setup_intent = false ) {
+            if( $is_setup_intent || ! is_array( $request ) || ! self::is_target( $order ) ) return $request;
+            // Two shapes: normally top-level, but the confirmation-token
+            // flow (and Amazon Pay) nests it under payment_method_options.
+            if( ! isset( $request['capture_method'] ) && isset( $request['payment_method_options'] ) && is_array( $request['payment_method_options'] ) ) {
+                foreach( $request['payment_method_options'] as $type => $options ) {
+                    $request['payment_method_options'][ $type ]['capture_method'] = 'manual';
+                }
+            } else {
+                $request['capture_method'] = 'manual';
+            }
+            return $request;
+        }, 10, 4 );
+
+        add_filter( 'wcpay_create_and_confirm_intent_request', function( $request, $payment_information = null ) {
+            if( ! is_object( $request ) || ! method_exists( $request, 'set_capture_method' ) ) return $request;
+            if( ! is_object( $payment_information ) || ! method_exists( $payment_information, 'get_order' ) ) return $request;
+            if( self::is_target( $payment_information->get_order() ) ) $request->set_capture_method( true );
+            return $request;
+        }, 10, 2 );
+
+        // Both are required: the API call branches on the CHARGE filter, while
+        // the AUTHORIZATION filter is what makes the SkyVerge framework record
+        // the charge as uncaptured. Filtering only one produces a captured
+        // order that claims to be authorized, or vice versa.
+        foreach( self::SKYVERGE as $gateway ) {
+            add_filter( 'wc_' . $gateway . '_perform_credit_card_charge', function( $perform, $order = null ) {
+                return self::is_target( $order ) ? false : $perform;
+            }, 10, 2 );
+            add_filter( 'wc_' . $gateway . '_perform_credit_card_authorization', function( $perform, $order = null ) {
+                return self::is_target( $order ) ? true : $perform;
+            }, 10, 2 );
+        }
+
+    }
+
+    /**
+     * Whether an order can be authorized without capturing.
+     *
+     * The order's _mshield_hold of 'authorized' is what does the asking: see
+     * init().
      *
      * @since   1.8.0
      *
      * @param   \WC_Order   $order
-     * @return  bool    True only when authorize-only was actually arranged.
+     * @param   string      $gateway    When it is not the one on the order yet.
+     * @return  bool
      */
-    public static function force_auth_only( $order ) {
+    public static function force_auth_only( $order, $gateway = '' ) {
 
-        $gateway  = $order->get_payment_method();
-        $order_id = (int) $order->get_id();
+        if( $gateway === '' ) $gateway = $order->get_payment_method();
 
-        // Without an ID there is nothing for is_target() to match, so every
-        // filter would silently fall through — report failure rather than
-        // claiming an authorization hold that was never actually arranged.
-        if( empty( $gateway ) || $order_id <= 0 ) return false;
-
-        self::$order_id = $order_id;
-
-        // Tear down once payment has been taken, so a later order in the same
-        // request is unaffected.
-        //
-        // NOT on woocommerce_checkout_order_processed. This is CALLED from that
-        // hook (risk_recorder::record_classic at priority 50), and WordPress
-        // runs a callback added at a later priority inside the in-flight
-        // do_action -- so a teardown at 999 fired before the action returned,
-        // and WooCommerce only reaches process_order_payment() afterwards
-        // (class-wc-checkout.php:1427, then :1445). Every authorize-only filter
-        // was therefore removed before the gateway was ever called: the card was
-        // charged in full while the order note said it had only been authorized.
-        //
-        // adapter_stripe::request_3ds() does the same job for 3-D Secure and
-        // omits this hook for the same reason; that one worked.
-        //
-        // shutdown still bounds the filters to this request, and is_target()
-        // scopes them to one order id regardless.
-        add_action( 'woocommerce_payment_complete', [ __CLASS__, 'teardown' ], 999 );
-        add_action( 'shutdown', [ __CLASS__, 'teardown' ], 1 );
+        if( empty( $gateway ) || (int) $order->get_id() <= 0 ) return false;
 
         // Site-specific integrations win, so an unsupported gateway can be
         // handled without changing plugin code.
         if( apply_filters( 'mshield_ai_authorize_only', false, $order, $gateway ) === true ) return true;
 
-        if( \in_array( $gateway, self::SKYVERGE, true ) ) return self::hook_skyverge( $gateway );
-
-        switch( $gateway ) {
-
-            case 'stripe_cc':
-                return self::hook( 'wc_stripe_payment_intent_args', function( $args, $intent_order = null ) {
-                    // Left out while a 3-D Secure prompt is open, when Stripe
-                    // does not take a change to it. The first try set it.
-                    if( self::is_target( $intent_order ) && isset( $args['capture_method'] ) ) $args['capture_method'] = 'manual';
-                    return $args;
-                }, 10, 2 );
-
-            case 'stripe':
-                // Stripe 11 runs this same filter for SetupIntents (a card
-                // saved for a free trial or a zero-total order), with a fourth
-                // argument saying so. A SetupIntent has nothing to capture and
-                // Stripe rejects capture_method on one, which failed exactly
-                // the checkout the reviewer had decided to hold.
-                return self::hook( 'wc_stripe_generate_create_intent_request', function( $request, $intent_order = null, $prepared_source = null, $is_setup_intent = false ) {
-                    if( $is_setup_intent ) return $request;
-                    if( ! self::is_target( $intent_order ) || ! is_array( $request ) ) return $request;
-                    // Two shapes: normally top-level, but the confirmation-token
-                    // flow (and Amazon Pay) nests it under payment_method_options.
-                    if( isset( $request['capture_method'] ) ) {
-                        $request['capture_method'] = 'manual';
-                    } elseif( isset( $request['payment_method_options'] ) && is_array( $request['payment_method_options'] ) ) {
-                        foreach( $request['payment_method_options'] as $type => $options ) {
-                            $request['payment_method_options'][ $type ]['capture_method'] = 'manual';
-                        }
-                    } else {
-                        $request['capture_method'] = 'manual';
-                    }
-                    return $request;
-                }, 10, 4 );
-
-            case 'woocommerce_payments':
-                return self::hook( 'wcpay_create_and_confirm_intent_request', function( $request, $payment_information = null ) {
-                    if( ! is_object( $request ) || ! method_exists( $request, 'set_capture_method' ) ) return $request;
-                    $target = null;
-                    if( is_object( $payment_information ) && method_exists( $payment_information, 'get_order' ) ) {
-                        $target = $payment_information->get_order();
-                    }
-                    if( self::is_target( $target ) ) $request->set_capture_method( true );
-                    return $request;
-                }, 10, 2 );
-
-        }
-
-        // Nothing here can authorize-only on this gateway. Say so honestly —
-        // the caller falls back to flagging the order after payment.
-        self::teardown();
-        return false;
+        return self::supports_auth_only( $gateway );
 
     }
 
     /**
-     * Register the SkyVerge authorize-only filter pair.
+     * Whether a payment made for this order now is to be reserved, not taken.
      *
-     * Both are required: the API call branches on the CHARGE filter, while the
-     * AUTHORIZATION filter is what makes the framework record the charge as
-     * uncaptured. Filtering only one produces a captured order that claims to
-     * be authorized, or vice versa.
+     * Not once it is placed, or somebody has let it go: nothing would hold it
+     * then, and the reservation would run out.
      *
-     * @since   1.8.0
+     * @since   3.2.0
      *
-     * @param   string  $gateway    Gateway ID.
+     * @param   \WC_Order   $order
      * @return  bool
      */
-    private static function hook_skyverge( $gateway ) {
+    public static function to_reserve( $order ) {
 
-        self::hook( 'wc_' . $gateway . '_perform_credit_card_charge', function( $perform, $order = null ) {
-            return self::is_target( $order ) ? false : $perform;
-        }, 10, 2 );
-
-        self::hook( 'wc_' . $gateway . '_perform_credit_card_authorization', function( $perform, $order = null ) {
-            return self::is_target( $order ) ? true : $perform;
-        }, 10, 2 );
-
-        return true;
+        return (string) $order->get_meta( '_mshield_hold' ) === 'authorized' && response::is_due( $order ) && ! hold::is_placed( $order );
 
     }
 
     /**
-     * Register a scoped filter and record its teardown.
-     *
-     * @since   1.8.0
-     *
-     * @param   string      $hook
-     * @param   callable    $callback
-     * @param   int         $priority
-     * @param   int         $args
-     * @return  bool
-     */
-    private static function hook( $hook, $callback, $priority, $args ) {
-
-        add_filter( $hook, $callback, $priority, $args );
-        self::$teardown[] = [ $hook, $callback, $priority ];
-
-        return true;
-
-    }
-
-    /**
-     * Whether a gateway callback is acting on the order we targeted.
+     * Whether a gateway callback is acting on an order that is to be reserved.
      *
      * Several of these filters are also fired with a null order from reporting
      * paths. Returning false there makes the callback fall through to the
@@ -290,23 +231,48 @@ class ai_capture {
 
         if( ! is_object( $order ) || ! method_exists( $order, 'get_id' ) ) return false;
 
-        return (int) $order->get_id() === (int) self::$order_id && self::$order_id > 0;
+        // Read again: the gateway may have loaded its copy before the rating.
+        $order = wc_get_order( (int) $order->get_id() );
+
+        return $order instanceof \WC_Order && self::to_reserve( $order );
 
     }
 
     /**
-     * Remove every filter this class registered.
+     * Cancel a payment of Payment Plugins for Stripe that is still waiting for
+     * the customer to answer their bank.
      *
-     * @since   1.8.0
+     * That plugin picks an unfinished payment up again, and one that is waiting
+     * cannot be changed from charging to reserving. Left open in another tab,
+     * it could also be finished after the order was held.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   bool        $keep_reserving     Leave one that will only reserve.
      */
-    public static function teardown() {
+    public static function close_prompt( $order, $keep_reserving = false ) {
 
-        foreach( self::$teardown as $entry ) {
-            remove_filter( $entry[0], $entry[1], $entry[2] );
+        $id = (string) $order->get_meta( '_payment_intent_id' );
+
+        if( $id === '' || ! class_exists( '\WC_Stripe_Gateway' ) || ! method_exists( '\WC_Stripe_Gateway', 'load' ) ) return;
+
+        try {
+
+            $payments = \WC_Stripe_Gateway::load()->mode( $order )->paymentIntents;
+            $payment  = $payments->retrieve( $id );
+
+            if( is_wp_error( $payment ) || ( $payment->status ?? '' ) !== 'requires_action' ) return;
+            if( $keep_reserving && ( $payment->capture_method ?? '' ) === 'manual' ) return;
+
+            $payments->cancel( $id );
+
+        } catch( \Throwable $e ) {
+
+            // The order is held either way, and says so if the money is taken.
+            db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'degraded', 'Could not cancel an unfinished Stripe payment: ' . $e->getMessage(), '', (int) $order->get_id() );
+
         }
-
-        self::$teardown = [];
-        self::$order_id = 0;
 
     }
 
