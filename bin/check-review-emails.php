@@ -1455,6 +1455,28 @@ $checks = [
         $o->update_status( 'processing' );
         $c::same( 'cash on delivery', 'No payment yet', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
     },
+    // Nothing to pay, so WooCommerce never asks a gateway for anything.
+    'free-order' => function() use ( $c ) {
+        foreach( [ 'block', 'classic' ] as $checkout ) {
+            $o = $c::parcel();
+            foreach( $o->get_items( [ 'line_item', 'fee' ] ) as $item ) $item->set_total( 0 );
+            $o->calculate_totals();
+            $o->save();
+            if( $checkout === 'block' ) {
+                // The route's own test, then what it does next.
+                response::detain_store_api( $o, 'Check.' );
+                if( ! $o->needs_payment() ) $o->payment_complete();
+            } else {
+                $c::hold_unpaid( $o );
+            }
+            $f = wc_get_order( $o->get_id() );
+            $c::same( "$checkout: status", 'needs-review', $f->get_status() );
+            $c::same( "$checkout: money", 'Nothing to pay', order_panel::money_short( $f ) );
+            $c::same( "$checkout: hint", true, strpos( order_panel::decision_hint( $f ), 'to Processing' ) !== false );
+            $c::decide( $o, 'approve' );
+            $c::same( "$checkout: approved", 'processing', $c::status( $o ) );
+        }
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );

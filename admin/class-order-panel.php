@@ -715,6 +715,10 @@ class order_panel {
      */
     public static function money_state( $order ) {
 
+        if( self::cost_nothing( $order ) ) {
+            return __( 'The order total is zero, so nothing was charged.', 'mighty-shield' );
+        }
+
         if( self::never_charged( $order ) ) {
             return __( 'Nothing was charged. The order never reached the payment processor.', 'mighty-shield' );
         }
@@ -762,7 +766,8 @@ class order_panel {
      */
     public static function money_short( $order ) {
 
-        if( self::never_charged( $order ) )        return __( 'Never charged', 'mighty-shield' );
+        if( self::cost_nothing( $order ) )           return __( 'Nothing to pay', 'mighty-shield' );
+        if( self::never_charged( $order ) )          return __( 'Never charged', 'mighty-shield' );
         if( ai_capture::is_authorized( $order ) )    return __( 'Reserved, not taken', 'mighty-shield' );
         if( self::is_unsure( $order ) )              return __( 'Check with processor', 'mighty-shield' );
         if( ! self::has_money( $order ) )              return __( 'No payment yet', 'mighty-shield' );
@@ -892,10 +897,6 @@ class order_panel {
      */
     public static function decision_hint( $order ) {
 
-        if( self::never_charged( $order ) ) {
-            return __( 'Approve sends the customer back to pay. Block cancels the order and blocks the IP. There is nothing to refund.', 'mighty-shield' );
-        }
-
         if( ai_capture::is_authorized( $order ) ) {
             return __( 'Approve takes the money and moves the order to Processing. Block releases the authorization, cancels the order and blocks the IP, leaving nothing to refund.', 'mighty-shield' );
         }
@@ -956,6 +957,9 @@ class order_panel {
      */
     private static function has_money( $order ) {
 
+        // WooCommerce records a free order as paid.
+        if( self::cost_nothing( $order ) ) return false;
+
         if( ai_capture::is_authorized( $order ) ) return true;
 
         // Not _mshield_hold. 'paid' there is how the order was meant to be
@@ -967,6 +971,20 @@ class order_panel {
         if( $order->get_payment_method() === 'stripe' && $order->get_meta( '_stripe_charge_captured' ) === 'yes' ) return true;
 
         return $order->is_paid();
+
+    }
+
+    /**
+     * Whether an order was free, rather than paid and then edited down to zero.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    private static function cost_nothing( $order ) {
+
+        return (float) $order->get_total() <= 0 && (string) $order->get_transaction_id() === '';
 
     }
 

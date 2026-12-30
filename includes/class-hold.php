@@ -536,7 +536,7 @@ class hold {
     public static function destination( $order, $captured = false ) {
 
         $to   = (string) $order->get_meta( self::HEADED_FOR );
-        $paid = $captured || $order->get_date_paid();
+        $paid = $captured || $order->get_date_paid() || self::is_free( $order );
 
         // A status that no longer exists, because the plugin that added it has
         // gone, or an order created in Needs Review that never had another.
@@ -550,6 +550,29 @@ class hold {
         // Unpaid and headed for one of these means the customer still has to
         // pay, and only Pending lets them.
         return \in_array( $to, [ 'failed', 'checkout-draft' ], true ) ? 'pending' : $to;
+
+    }
+
+    /**
+     * Whether there is nothing to pay on a held order.
+     *
+     * Not the total alone: a free trial costs nothing today, and WooCommerce
+     * Subscriptions still asks for a card. WooCommerce only answers for an
+     * order that is Pending, so a copy is asked.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    public static function is_free( $order ) {
+
+        if( (float) $order->get_total() > 0 ) return false;
+
+        $copy = clone $order;
+        $copy->set_status( 'pending' );
+
+        return ! $copy->needs_payment();
 
     }
 

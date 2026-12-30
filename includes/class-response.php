@@ -489,6 +489,13 @@ class response {
      */
     public static function detain_store_api( $order, $reason = '' ) {
 
+        // Nothing to pay, so the route completes the order without asking for a
+        // payment, and the handler below would never run.
+        if( ! $order->needs_payment() ) {
+            self::hold_paid( $order, $reason );
+            return;
+        }
+
         // Remember why, so the substituted handler can write the note.
         $order->update_meta_data( '_mshield_detain_reason', $reason );
         $order->save();
