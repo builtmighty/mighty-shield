@@ -1530,6 +1530,26 @@ $checks = [
         $o->update_status( 'processing' );
         $c::same( 'reserved, in Processing', 'Reserved, not taken', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
     },
+    // On a network the main site can have WooCommerce switched off while another
+    // site's orders are held. Nothing of WooCommerce or MightyShield is loaded.
+    'put-back-without-woocommerce' => function() use ( $c ) {
+        $o = $c::order();
+        $c::hold_unpaid( $o );
+        $c::end_request();
+        $code = 'namespace { define( "MSHIELD_PATH", ' . var_export( MSHIELD_PATH, true ) . ' ); }' . "\n" . 'namespace MightyShield { ';
+        $main = file_get_contents( MSHIELD_PATH . 'mighty-shield.php' );
+        $from = strpos( $main, 'function put_held_orders_back()' );
+        $code .= substr( $main, $from, strpos( $main, "\n}\n", $from ) - $from + 3 ) . ' put_held_orders_back(); } ';
+        $file  = wp_tempnam( 'put-back' );
+        file_put_contents( $file, "<?php\n" . $code );
+        // Spelt out, because a child of WP-CLI's own does not get its php.ini.
+        $ran = shell_exec( implode( ' ', array_map( 'escapeshellarg', [ PHP_BINARY, '-c', (string) php_ini_loaded_file(), $GLOBALS['argv'][0], '--path=' . ABSPATH, 'eval-file', $file, '--skip-plugins' ] ) ) . ' 2>&1' );
+        wp_delete_file( $file );
+        wp_cache_flush();
+        $c::same( 'ran', '', trim( (string) $ran ) );
+        $c::same( 'put back', 'on-hold', $c::status( $o ) );
+        delete_option( 'mshield_held_moved' );
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );

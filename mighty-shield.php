@@ -595,9 +595,12 @@ function maybe_upgrade() {
  */
 function put_held_orders_back() {
 
-    // Neither is there when WooCommerce is off, or was never set up here, and
-    // then there are no orders to put back.
-    if( ! class_exists( '\MightyShield\Includes\hold', false ) || ! get_option( 'woocommerce_db_version' ) ) return;
+    // Never set up on this site, so it has no orders.
+    if( ! get_option( 'woocommerce_db_version' ) ) return;
+
+    // Not loaded when WooCommerce is off here. On a network this is the main
+    // site, and the site being put back may well have it on.
+    require_once MSHIELD_PATH . 'includes/class-hold.php';
 
     \MightyShield\Includes\hold::put_back();
 

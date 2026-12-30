@@ -570,7 +570,8 @@ class hold {
      */
     public static function is_free( $order ) {
 
-        if( (float) $order->get_total() > 0 ) return false;
+        // Nothing on it yet is not free: somebody is still building it.
+        if( (float) $order->get_total() > 0 || ! $order->get_items( [ 'line_item', 'fee', 'shipping' ] ) ) return false;
 
         $copy = clone $order;
         $copy->set_status( 'pending' );
@@ -835,11 +836,6 @@ class hold {
         if( function_exists( 'as_unschedule_all_actions' ) ) as_unschedule_all_actions( self::MOVE_HOOK );
         delete_option( self::MOVE );
 
-        $ids = array_map( 'intval', (array) wc_get_orders( [ 'status' => self::STATUS, 'limit' => -1, 'return' => 'ids' ] ) );
-        if( empty( $ids ) ) return;
-
-        self::note_put_back( $ids );
-
         // Whichever of the two WooCommerce keeps its orders in, and both when
         // it is keeping them in step.
         $stores = [ [ $wpdb->posts, 'ID', 'post_status', 'post_type', $wpdb->postmeta, 'post_id' ] ];
@@ -849,6 +845,18 @@ class hold {
         if( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $orders ) ) ) === $orders ) {
             $stores[] = [ $orders, 'id', 'status', 'type', $orders . '_meta', 'order_id' ];
         }
+
+        // Asked of the tables: WooCommerce itself may not be running here.
+        $ids = [];
+
+        foreach( $stores as list( $table, $id, $status, $type ) ) {
+            $ids = array_merge( $ids, $wpdb->get_col( $wpdb->prepare( "SELECT {$id} FROM {$table} WHERE {$status} = %s AND {$type} = 'shop_order'", 'wc-' . self::STATUS ) ) );
+        }
+
+        $ids = array_unique( array_map( 'intval', $ids ) );
+        if( empty( $ids ) ) return;
+
+        self::note_put_back( $ids );
 
         foreach( $stores as list( $table, $id, $status, $type, $meta, $owner ) ) {
 
