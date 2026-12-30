@@ -124,6 +124,10 @@ class hold {
         add_filter( 'woocommerce_reports_order_statuses', [ __CLASS__, 'beside_on_hold' ] );
         add_filter( 'wc_order_is_editable', [ __CLASS__, 'editable' ], 10, 2 );
 
+        // Approved, a held order reads as newly paid to whoever was waiting.
+        add_filter( 'woocommerce_valid_order_statuses_for_payment', [ __CLASS__, 'was_unpaid' ], 10, 2 );
+        add_filter( 'wc_subscriptions_object_data', [ __CLASS__, 'keep_off_renewals' ] );
+
         // Last, so nothing changes the status after this has looked at it.
         add_action( 'woocommerce_before_order_object_save', [ __CLASS__, 'before_save' ], PHP_INT_MAX );
         add_action( 'woocommerce_pre_payment_complete', [ __CLASS__, 'payment_starts' ] );
@@ -324,6 +328,7 @@ class hold {
         $unpaid = response::is_detained( $stored ) && ! isset( self::$paying[ $order->get_id() ] );
 
         $order->update_meta_data( self::HEADED_FOR, $unpaid ? 'pending' : $order->get_status() );
+        $order->update_meta_data( self::WAS_IN, $stored->get_status() );
         $order->set_status( self::STATUS, (string) ( $change['note'] ?? '' ), ! empty( $change['manual'] ) );
         self::undo_dates( $order, $stored );
 
@@ -556,6 +561,54 @@ class hold {
     public static function was_in( $order, $status ) {
 
         return (string) $order->get_meta( self::WAS_IN ) === $status;
+
+    }
+
+    /**
+     * Count Needs Review as unpaid while an approval moves an order out of it.
+     *
+     * WooCommerce announces a payment only when an order goes from an unpaid
+     * status to a paid one, and WooCommerce Subscriptions starts and renews
+     * subscriptions on the same test. An order that went by way of Needs Review
+     * failed it, so the customer paid and the subscription never began.
+     *
+     * Only where the status it was held from would have counted, so nothing is
+     * announced twice. Never while it is still held: that would let a customer
+     * pay for it.
+     *
+     * @since   3.2.0
+     *
+     * @param   string[]        $statuses
+     * @param   \WC_Order|null  $order      In the status it has just moved to.
+     * @return  string[]
+     */
+    public static function was_unpaid( $statuses, $order = null ) {
+
+        if( ! response::is_deciding() || ! $order instanceof \WC_Order || self::is_held( $order ) ) return $statuses;
+
+        if( \in_array( (string) $order->get_meta( self::WAS_IN ), (array) $statuses, true ) ) $statuses[] = self::STATUS;
+
+        return $statuses;
+
+    }
+
+    /**
+     * Keep what MightyShield wrote about one order off the next.
+     *
+     * WooCommerce Subscriptions copies an order's details to the subscription,
+     * and the subscription's to every renewal. The mark that held the first
+     * order went with them, and held each renewal after it had been approved.
+     *
+     * @since   3.2.0
+     *
+     * @param   array   $data   Keyed by meta key.
+     * @return  array
+     */
+    public static function keep_off_renewals( $data ) {
+
+        return array_filter( (array) $data, function( $key ) {
+            return strpos( (string) $key, '_mshield_' ) !== 0;
+        }, ARRAY_FILTER_USE_KEY );
 
     }
 

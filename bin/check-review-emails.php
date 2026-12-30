@@ -1360,6 +1360,70 @@ $checks = [
         $c::same( 'still headed for', 'on-hold', $c::status( $o ) );
     },
 
+    // WooCommerce's "this order has just been paid for", which extensions wait on.
+    'tells-others-it-was-paid' => function() use ( $c ) {
+        $heard = 0;
+        $listen = function() use ( &$heard ) { $heard++; };
+        add_action( 'woocommerce_order_payment_status_changed', $listen );
+        $o = $c::parcel();
+        $o->update_meta_data( '_mshield_hold', 'paid' );
+        $o->save();
+        $o->payment_complete( 'x' );
+        $c::same( 'while held', 0, $heard );
+        $c::same( 'payable while held', false, wc_get_order( $o->get_id() )->needs_payment() );
+        $c::decide( $o, 'approve' );
+        $c::same( 'approved', 1, $heard );
+
+        // Already said once, before a late hold.
+        $o = $c::parcel();
+        $o->payment_complete( 'x' );
+        wc_get_order( $o->get_id() )->update_status( 'needs-review' );
+        $heard = 0;
+        $c::decide( $o, 'approve' );
+        $c::same( 'approved after a late hold', 0, $heard );
+        remove_action( 'woocommerce_order_payment_status_changed', $listen );
+    },
+    // What WooCommerce Subscriptions copies from an order to its subscription,
+    // and from there to every renewal.
+    'renewals-start-clean' => function() use ( $c ) {
+        $kept = apply_filters( 'wc_subscriptions_object_data', [ '_mshield_hold' => 'paid', '_mshield_flagged' => 'risk_hold', '_billing_city' => 'Austin' ], null, null, 'renewal_order' );
+        $c::same( 'copied', [ '_billing_city' => 'Austin' ], $kept );
+    },
+    // The real thing. Does nothing where Subscriptions is not running.
+    'subscriptions' => function() use ( $c ) {
+        if( ! function_exists( 'wcs_create_subscription' ) ) return;
+        foreach( [ 'paid', 'authorized' ] as $hold ) {
+            $o   = $c::parcel();
+            $sub = wcs_create_subscription( [ 'order_id' => $o->get_id(), 'billing_period' => 'month', 'billing_interval' => 1, 'customer_id' => 1 ] );
+            if( is_wp_error( $sub ) ) { $c::same( 'subscription made', '', $sub->get_error_message() ); return; }
+            $c::$orders[] = $sub->get_id();
+            $o->update_meta_data( '_mshield_hold', $hold );
+            $o->save();
+            wcs_copy_order_meta( $o, $sub, 'subscription' );
+            if( $hold === 'paid' ) $o->payment_complete( 'x' ); else $o->update_status( 'on-hold' );
+            $c::same( "$hold: subscription while held", 'pending', wcs_get_subscription( $sub->get_id() )->get_status() );
+            $c::decide( $o, 'approve' );
+            if( $hold === 'authorized' ) wc_get_order( $o->get_id() )->payment_complete( 'x' );
+            $c::same( "$hold: subscription once approved", 'active', wcs_get_subscription( $sub->get_id() )->get_status() );
+
+            $renewal = wcs_create_renewal_order( wcs_get_subscription( $sub->get_id() ) );
+            $c::$orders[] = $renewal->get_id();
+            wc_get_order( $renewal->get_id() )->payment_complete( 'x' );
+            $c::same( "$hold: renewal held again", 'no', $c::status( $renewal ) === 'needs-review' ? 'yes' : 'no' );
+
+            // And a renewal that is held for its own reasons.
+            wcs_get_subscription( $sub->get_id() )->update_status( 'on-hold' );
+            $renewal = wcs_create_renewal_order( wcs_get_subscription( $sub->get_id() ) );
+            $c::$orders[] = $renewal->get_id();
+            $renewal = wc_get_order( $renewal->get_id() );
+            $renewal->update_meta_data( '_mshield_hold', 'paid' );
+            $renewal->save();
+            $renewal->payment_complete( 'x' );
+            $c::same( "$hold: subscription, renewal held", 'on-hold', wcs_get_subscription( $sub->get_id() )->get_status() );
+            $c::decide( $renewal, 'approve' );
+            $c::same( "$hold: subscription, renewal approved", 'active', wcs_get_subscription( $sub->get_id() )->get_status() );
+        }
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );
