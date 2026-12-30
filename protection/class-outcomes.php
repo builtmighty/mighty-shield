@@ -571,7 +571,9 @@ class outcomes {
             // drops it and silently sorts by creation date instead.
             'orderby'       => 'modified',
             'order'         => 'ASC',
-            'meta_query'    => [ [ 'key' => '_mshield_outcome', 'compare' => 'NOT EXISTS' ] ], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- a daily batch of 200, not a request
+            // Not meta_query, which posts storage ignores.
+            'meta_key'      => '_mshield_outcome', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- a daily batch of 200, not a request
+            'meta_compare'  => 'NOT EXISTS',
         ] );
 
         foreach( (array) $orders as $order ) {

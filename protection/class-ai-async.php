@@ -370,14 +370,11 @@ class ai_async {
         $orders = wc_get_orders( [
             'limit'      => 50,
             'return'     => 'ids',
-            'meta_query' => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- a daily batch of 50, not a request
-                [
-                    'key'     => '_mshield_ai_queued',
-                    'value'   => time() - self::STALE,
-                    'compare' => '<',
-                    'type'    => 'NUMERIC',
-                ],
-            ],
+            // Not meta_query, which posts storage ignores.
+            'meta_key'     => '_mshield_ai_queued', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- a daily batch of 50, not a request
+            'meta_value'   => time() - self::STALE, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+            'meta_compare' => '<',
+            'meta_type'    => 'NUMERIC',
         ] );
 
         foreach( (array) $orders as $id ) {

@@ -505,6 +505,36 @@ $checks = [
         $c::same( 'still approves', true, in_array( $c::status( $o ), [ 'processing', 'completed' ], true ) );
     },
 
+    // The searches have to work on posts storage, where WooCommerce drops
+    // meta_query without a word and hands back every order.
+    'searches-find-only-theirs' => function() use ( $c ) {
+        $mk = function( $meta ) use ( $c ) {
+            $o = $c::order();
+            foreach( $meta as $k => $v ) $o->update_meta_data( $k, $v );
+            $o->save();
+            $o->update_status( 'processing' );
+            return $o->get_id();
+        };
+        $flagged = $mk( [ '_mshield_flagged' => 'risk_hold' ] );
+        $plain   = $mk( [] );
+        $decided = $mk( [ '_mshield_flagged' => 'risk_hold', '_mshield_review' => 'clean' ] );
+        $cleared = $mk( [ '_mshield_flagged' => 'risk_hold', '_mshield_review' => '' ] );
+        $queue   = \MightyShield\Admin\fraud_review::pending_ids();
+        $c::same( 'flagged is listed', true, in_array( $flagged, $queue, true ) );
+        $c::same( 'an ordinary order is not', false, in_array( $plain, $queue, true ) );
+        $c::same( 'a decided one is not', false, in_array( $decided, $queue, true ) );
+        $c::same( 'an empty decision is none', true, in_array( $cleared, $queue, true ) );
+
+        $wrong = 0;
+        $watch = function() use ( &$wrong ) { $wrong++; };
+        add_action( 'doing_it_wrong_run', $watch );
+        \MightyShield\Admin\fraud_review::pending_ids();
+        do_action( 'mshield_daily_cleanup' );
+        do_action( 'mshield_move_held' );
+        remove_action( 'doing_it_wrong_run', $watch );
+        $c::same( 'searches WooCommerce does not support', 0, $wrong );
+    },
+
     'late-hold' => function() use ( $c ) {
         $o = $c::order();
         $o->payment_complete();

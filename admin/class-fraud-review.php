@@ -243,16 +243,17 @@ class fraud_review {
      */
     private static function by_meta( $key, $value = null ) {
 
+        // meta_key, never meta_query: on posts storage WooCommerce drops
+        // meta_query and hands back every order there is.
         $clause = $value === null
-            ? [ 'key' => $key, 'compare' => 'EXISTS' ]
-            : [ 'key' => $key, 'value' => $value ];
+            ? [ 'meta_key' => $key, 'meta_compare' => 'EXISTS' ]
+            : [ 'meta_key' => $key, 'meta_value' => $value ];
 
         return array_map( 'intval', (array) wc_get_orders( [
             'status'     => [ hold::STATUS, 'on-hold', 'processing' ],
             'limit'      => -1,
             'return'     => 'ids',
-            'meta_query' => [ $clause ],
-        ] ) );
+        ] + $clause ) );
 
     }
 
@@ -270,12 +271,12 @@ class fraud_review {
      */
     private static function decided( $key ) {
 
-        return array_map( 'intval', (array) wc_get_orders( [
-            'status'     => [ hold::STATUS, 'on-hold', 'processing' ],
-            'limit'      => -1,
-            'return'     => 'ids',
-            'meta_query' => [ [ 'key' => $key, 'value' => '', 'compare' => '!=' ] ],
-        ] ) );
+        // "Not empty" is not something meta_key can ask: WordPress takes an
+        // empty value to mean no value was given.
+        return array_values( array_filter( self::by_meta( $key ), function( $id ) use ( $key ) {
+            $order = wc_get_order( $id );
+            return $order && (string) $order->get_meta( $key ) !== '';
+        } ) );
 
     }
 

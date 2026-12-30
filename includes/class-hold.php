@@ -685,17 +685,16 @@ class hold {
         $ids = [];
 
         foreach( [
-            [ 'key' => '_mshield_detained', 'value' => 'yes' ],
-            [ 'key' => '_mshield_hold', 'value' => 'paid' ],
-            [ 'key' => '_mshield_hold', 'value' => 'authorized' ],
-            [ 'key' => self::PUT_BACK, 'compare' => 'EXISTS' ],
+            [ 'meta_key' => '_mshield_detained', 'meta_value' => 'yes' ],
+            [ 'meta_key' => '_mshield_hold', 'meta_value' => 'paid' ],
+            [ 'meta_key' => '_mshield_hold', 'meta_value' => 'authorized' ],
+            [ 'meta_key' => self::PUT_BACK, 'meta_compare' => 'EXISTS' ],
         ] as $clause ) {
             $ids = array_merge( $ids, (array) wc_get_orders( [
                 'status'     => 'on-hold',
                 'limit'      => -1,
                 'return'     => 'ids',
-                'meta_query' => [ $clause ], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- a background job, not a request
-            ] ) );
+            ] + $clause ) );
         }
 
         return array_unique( array_map( 'intval', $ids ) );
