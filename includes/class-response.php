@@ -1015,17 +1015,15 @@ class response {
     }
 
     /**
-     * Whether MightyShield is holding this order, or will as soon as it is
-     * placed, and nobody has decided yet.
+     * Whether this order is to be held as soon as it is placed. Whether it IS
+     * held is its status: see hold::is_held().
      *
      * @since   3.2.0
      *
      * @param   \WC_Order   $order
      * @return  bool
      */
-    public static function is_held( $order ) {
-
-        if( hold::is_held( $order ) ) return true;
+    public static function is_due( $order ) {
 
         if( (string) $order->get_meta( '_mshield_review' ) !== '' ) return false;
         if( (string) $order->get_meta( '_mshield_ai_decision' ) !== '' ) return false;
@@ -1060,13 +1058,11 @@ class response {
         // it would let the request clear its own hold.
         $stored = wc_get_order( $order->get_id() );
 
-        if( ! $stored instanceof \WC_Order || ! self::is_held( $stored ) ) return $order;
+        if( ! hold::is_held( $stored ) ) return $order;
 
         $to = (string) $request['status'];
 
-        $moves_on = hold::is_held( $stored )
-            ? $to !== '' && $to !== hold::STATUS && ! hold::may_leave( $to )
-            : \in_array( $to, [ 'processing', 'completed' ], true );
+        $moves_on = $to !== '' && $to !== hold::STATUS && ! hold::may_leave( $to );
 
         if( ! $moves_on && true !== $request['set_paid'] ) return $order;
 

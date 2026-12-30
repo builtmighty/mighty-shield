@@ -191,19 +191,15 @@ class fraud_review {
 
         if( ! function_exists( 'wc_get_orders' ) ) return [];
 
-        // Every route that leaves an order waiting on a human: the risk engine
-        // detained it before payment, an action held it with or without taking
-        // the money, a layer flagged it, or the card checks came back bad after
-        // payment.
+        // Everything held, and orders that went through with a flag on them: a
+        // layer noticed something, or the card checks came back bad.
         //
         // This used to lead with _mshield_ai_flagged = 'ai_review', which
         // nothing has written since AI review stopped being its own verdict —
-        // so the queue only ever showed detained and card-flagged orders, and
+        // so the queue only ever showed held and card-flagged orders, and
         // looked empty on a store that had neither.
         $held = array_merge(
             array_map( 'intval', (array) wc_get_orders( [ 'status' => hold::STATUS, 'limit' => -1, 'return' => 'ids' ] ) ),
-            self::by_meta( '_mshield_detained', 'yes' ),
-            self::by_meta( '_mshield_hold' ),
             self::by_meta( '_mshield_flagged' ),
             self::by_meta( '_mshield_card_flagged', 'yes' )
         );
@@ -218,9 +214,8 @@ class fraud_review {
             self::decided( '_mshield_ai_decision' )
         );
 
-        // A verdict is not a disposition. An order MightyShield is still
-        // holding -- On hold with the money taken or reserved -- stays in
-        // the queue until Approve or Block moves it, whatever the reviewer
+        // A verdict is not a disposition. An order that is still held, with
+        // the money taken or reserved, stays in the queue until Approve or Block moves it, whatever the reviewer
         // clicked under "Your verdict". A Fraud verdict alone used to drop
         // a held, paid order out of the queue and the badge with the money
         // kept and nothing listing it any more.

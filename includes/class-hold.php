@@ -262,7 +262,7 @@ class hold {
             // It has moved on since it was approved.
             $order->delete_meta_data( self::WAS_IN );
 
-            if( self::is_placed( $order ) && ! response::is_deciding() && response::is_held( $stored ) ) self::divert( $order, $stored );
+            if( self::is_placed( $order ) && ! response::is_deciding() && response::is_due( $stored ) ) self::divert( $order, $stored );
 
         }
 
@@ -329,7 +329,7 @@ class hold {
 
         // A person has decided, or is deciding right now: taking the money can
         // bring the card's verdict back in the middle of an approval.
-        if( response::is_deciding() || ! response::is_held( $order ) ) return;
+        if( response::is_deciding() || ! response::is_due( $order ) ) return;
 
         $order->update_status( self::STATUS, __( 'MightyShield: held for review.', 'mighty-shield' ) );
 

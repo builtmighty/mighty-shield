@@ -148,9 +148,6 @@ class review_email {
     /**
      * Ask staff to review an order, once.
      *
-     * Runs for every order that goes On hold, which includes every bank
-     * transfer, so the first question is whether the hold is ours.
-     *
      * @since   3.2.0
      *
      * @param   int     $order_id
@@ -159,7 +156,7 @@ class review_email {
 
         $order = wc_get_order( $order_id );
 
-        if( ! $order instanceof \WC_Order || ! response::is_held( $order ) ) return;
+        if( ! hold::is_held( $order ) ) return;
 
         self::add_note( $order );
 
@@ -328,10 +325,7 @@ class review_email {
         $fresh = wc_get_order( $order->get_id() );
 
         if( ! $fresh instanceof \WC_Order ) return $enabled;
-
-        // Taking reserved money records the payment, which sends this email,
-        // before the approval that asked for it is written down.
-        if( ! response::is_deciding() && response::is_held( $fresh ) ) return false;
+        if( hold::is_held( $fresh ) ) return false;
 
         return self::$sending || ! self::must_wait( $fresh );
 
