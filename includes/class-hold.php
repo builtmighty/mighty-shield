@@ -279,6 +279,9 @@ class hold {
 
         } elseif( self::is_held( $order ) ) {
 
+            // Restored from the trash, it still knows where it was going.
+            if( $stored->get_status() === 'trash' && (string) $order->get_meta( self::HEADED_FOR ) !== '' ) return;
+
             $order->update_meta_data( self::HEADED_FOR, $stored->get_status() );
             $order->update_meta_data( self::WAS_IN, $stored->get_status() );
 

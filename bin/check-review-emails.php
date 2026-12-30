@@ -1551,6 +1551,19 @@ $checks = [
         $c::same( 'put back', 'on-hold', $c::status( $o ) );
         delete_option( 'mshield_held_moved' );
     },
+    'back-from-the-trash' => function() use ( $c ) {
+        $o = $c::order( 'bacs' );
+        response::hold_paid( $o, 'Check.' );
+        $o->update_status( 'on-hold' );
+        $c::same( 'held', 'needs-review', $c::status( $o ) );
+        wc_get_order( $o->get_id() )->delete( false );
+        $c::same( 'binned', 'trash', $c::status( $o ) );
+        $f = wc_get_order( $o->get_id() );
+        method_exists( $f, 'untrash' ) ? $f->untrash() : wp_untrash_post( $o->get_id() );
+        $c::same( 'restored', 'needs-review', $c::status( $o ) );
+        $c::decide( $o, 'approve' );
+        $c::same( 'still knows where it was going', 'on-hold', $c::status( $o ) );
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );
