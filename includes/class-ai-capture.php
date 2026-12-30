@@ -65,7 +65,7 @@ class ai_capture {
     ];
 
     /**
-     * Where Stripe's own plugin keeps the ID of an Adaptive Pricing payment.
+     * Where both Stripe plugins keep the ID of an Adaptive Pricing payment.
      *
      * @since   3.2.0
      */
@@ -477,14 +477,11 @@ class ai_capture {
      */
     private static function close_session( $order, $id ) {
 
-        if( ! class_exists( '\WC_Stripe_API' ) ) return true;
-
         $last = $id === (string) $order->get_meta( self::SESSION );
 
         try {
 
-            $path   = 'checkout/sessions/' . rawurlencode( $id );
-            $status = self::status_of( \WC_Stripe_API::retrieve( $path ) );
+            $status = self::ask_about_session( $order, $id );
 
             if( \in_array( $status, [ 'expired', 'gone' ], true ) ) return true;
 
@@ -495,7 +492,7 @@ class ai_capture {
                 if( $last ) $order->delete_meta_data( self::SESSION );
                 $order->save_meta_data();
 
-                if( self::status_of( \WC_Stripe_API::request( [], $path . '/expire' ) ) === 'expired' ) return true;
+                if( self::ask_about_session( $order, $id, true ) === 'expired' ) return true;
 
                 if( $last ) $order->update_meta_data( self::SESSION, $id );
                 $order->save_meta_data();
@@ -515,6 +512,38 @@ class ai_capture {
         db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'degraded', "Could not close an unfinished checkout session ($id): $why", '', (int) $order->get_id() );
 
         return false;
+
+    }
+
+    /**
+     * Read a Checkout Session, or expire it.
+     *
+     * Both Stripe plugins keep the ID in the same place, so the order does not
+     * say which one made it.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   string      $id
+     * @param   bool        $expire
+     * @return  string  See status_of().
+     */
+    private static function ask_about_session( $order, $id, $expire = false ) {
+
+        $status = '';
+
+        if( class_exists( '\WC_Stripe_API' ) ) {
+            $path   = 'checkout/sessions/' . rawurlencode( $id );
+            $status = self::status_of( $expire ? \WC_Stripe_API::request( [], $path . '/expire' ) : \WC_Stripe_API::retrieve( $path ) );
+        }
+
+        if( \in_array( $status, [ '', 'gone' ], true ) && function_exists( 'wc_stripe_get_container' ) ) {
+            // Not the client ask_about() uses: that one has no sessions.
+            $sessions = wc_stripe_get_container()->get( \PaymentPlugins\Stripe\Client\StripeClient::class )->mode( $order )->checkout->sessions;
+            $status   = self::status_of( $expire ? $sessions->expire( $id ) : $sessions->retrieve( $id ) );
+        }
+
+        return $status;
 
     }
 
@@ -565,7 +594,8 @@ class ai_capture {
      */
     private static function status_of( $answer ) {
 
-        if( is_wp_error( $answer ) ) return $answer->get_error_code() === 'resource_missing' ? 'gone' : '';
+        // Payment Plugins for Stripe keeps Stripe's own answer in the details.
+        if( is_wp_error( $answer ) ) return ( ( (array) $answer->get_error_data() )['code'] ?? '' ) === 'resource_missing' ? 'gone' : '';
         if( ! is_object( $answer ) ) return '';
         if( ! empty( $answer->error ) ) return ( $answer->error->code ?? '' ) === 'resource_missing' ? 'gone' : '';
 

@@ -1884,12 +1884,24 @@ $checks = [
         $o->save();
         $c::hold_unpaid( $o );
         $c::same( 'plugin switched off, money', 'Check with processor', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+        if( ! class_exists( 'WC_Stripe_API' ) ) {
+            $o = $c::order( 'cod' );
+            $o->update_meta_data( '_stripe_checkout_session_id', 'cs_check' );
+            $o->save();
+            $c::hold_unpaid( $o );
+            $c::same( 'plugin switched off, checkout session, money', 'Check with processor', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+        }
         $GLOBALS['mshield_check_pay'] = (object) [ 'answer' => null, 'cancelled' => 0, 'refuses' => false, 'done' => [] ];
         eval( 'class WC_Stripe_Gateway { public $paymentIntents;
             public static function load() { $me = new self(); $me->paymentIntents = $me; return $me; }
             public function mode( $o ) { return $this; }
             public function retrieve( $id ) { $p = $GLOBALS["mshield_check_pay"]; return $p->done[ $id ] ?? $p->answer; }
             public function cancel( $id ) { $p = $GLOBALS["mshield_check_pay"]; if( $p->refuses ) return new WP_Error( "no", "no" ); $p->cancelled++; return $p->done[ $id ] = (object) [ "id" => $id, "status" => "canceled" ]; } }' );
+        // Its checkout sessions are only on the newer of its two clients.
+        eval( 'namespace PaymentPlugins\Stripe\Client; class StripeClient extends \WC_Stripe_Gateway { public $checkout, $sessions;
+            public function get( $class ) { $this->checkout = $this->sessions = $this; return $this; }
+            public function expire( $id ) { $this->cancel( $id ); return $GLOBALS["mshield_check_pay"]->done[ $id ] = (object) [ "id" => $id, "status" => "expired" ]; } }' );
+        eval( 'function wc_stripe_get_container() { return new \PaymentPlugins\Stripe\Client\StripeClient(); }' );
         // WooPayments, whose payments say nothing about how they are captured.
         if( ! class_exists( 'WCPay\Core\Server\Request\Get_Intention' ) ) eval( 'namespace WCPay\Core\Server\Request;
             class Get_Intention { public static function create( $id ) { return new static(); } public function set_hook_args( $o ) {}
@@ -1968,6 +1980,24 @@ $checks = [
             $c::same( 'checkout session', 1, $try( '_stripe_checkout_session_id', 'open', '', $hold ) );
             $c::same( 'checkout session, says it never got there', false, stripos( order_panel::money_state( wc_get_order( $last->get_id() ) ), 'never reached' ) !== false );
         }
+        if( ! class_exists( 'WC_Stripe_API' ) ) {
+            $c::same( 'checkout session, its own client', 1, $try( '_stripe_checkout_session_id', 'open', '', $hold ) );
+            $c::same( 'checkout session, its own client, money', 'Never charged', $money() );
+        }
+        // Payment Plugins for Stripe answers with an error, and keeps Stripe's
+        // own code for it in the details.
+        $fails = function( $code, $do ) {
+            return function( $o ) use ( $code, $do ) {
+                $GLOBALS['mshield_check_pay']->answer = new WP_Error( 'paymentIntents-error', 'no', [ 'code' => $code ] );
+                $do( $o );
+            };
+        };
+        $try( '_payment_intent_id', '', '', $fails( 'rate_limit', $reserve ) );
+        $c::same( 'lookup failed, not reserved', 'unavailable', $last->get_meta( '_mshield_hold' ) );
+        $logged = $GLOBALS['wpdb']->get_var( "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->prefix}mshield_log WHERE order_id = " . (int) $last->get_id() . " AND reason LIKE '%unfinished payment%'" );
+        $c::same( 'lookup failed, logged', '1', $logged );
+        $try( '_payment_intent_id', '', '', $fails( 'resource_missing', $hold ) );
+        $c::same( 'no such payment, money', 'Never charged', $money() );
         // Two tries left open: the gateway only keeps the last one.
         foreach( array_filter( [ '_payment_intent_id' => 'stripe_cc', '_stripe_intent_id' => class_exists( 'WC_Stripe_API' ) ? 'stripe' : '' ] ) as $meta => $method ) {
             foreach( [ 'unpaid' => [ $hold, 'yes' ], 'reserve' => [ $reserve, '' ] ] as $name => $what ) {
