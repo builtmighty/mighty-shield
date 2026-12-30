@@ -15,6 +15,7 @@
  * creates are deleted again. Does not ship in the release ZIP (.distignore).
  */
 
+use MightyShield\Admin\order_panel;
 use MightyShield\Includes\db;
 use MightyShield\Includes\response;
 use MightyShield\Protection\ai_async;
@@ -673,13 +674,41 @@ $checks = [
         ai_async::run( $o->get_id() );
         $f = wc_get_order( $o->get_id() );
         $c::same( 'ai rating', '40', (string) $f->get_meta( '_mshield_ai_rating' ) );
-        $c::same( 'held before payment', 'yes', $f->get_meta( '_mshield_detained' ) );
+        $c::same( 'claims to have stopped the payment', '', (string) $f->get_meta( '_mshield_detained' ) );
+        $c::same( 'money', 'No payment yet', order_panel::money_short( $f ) );
         $c::same( 'left in the queue', '', (string) $f->get_meta( '_mshield_ai_queued' ) );
         $c::same( 'status', 'needs-review', $f->get_status() );
         $c::end_request();
         $c::emails( 0, 1 );
     },
 
+    // The shopper is still at the bank's 3-D Secure prompt when the review runs.
+    'ai-holds-mid-payment' => function() use ( $c ) {
+        $c::ai( 40 );
+        $o = $c::parcel();
+        ai_async::queue( $o );
+        ai_async::run( $o->get_id() );
+        $c::same( 'can still pay', 'pending', $c::status( $o ) );
+        wc_get_order( $o->get_id() )->payment_complete( 'late' );
+        $f = wc_get_order( $o->get_id() );
+        $c::same( 'status', 'needs-review', $f->get_status() );
+        $c::same( 'paid', true, (bool) $f->get_date_paid() );
+        $c::same( 'money', 'Taken in full', order_panel::money_short( $f ) );
+        $c::end_request();
+        $c::emails( 0, 1 );
+        $c::decide( $o, 'approve' );
+        $c::same( 'approved', 'processing', $c::status( $o ) );
+    },
+    // Stopped before payment, then paid all the same.
+    'stopped-then-paid' => function() use ( $c ) {
+        $o = $c::parcel();
+        $c::hold_unpaid( $o );
+        $c::same( 'before', 'Never charged', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+        wc_get_order( $o->get_id() )->payment_complete( 'late' );
+        $f = wc_get_order( $o->get_id() );
+        $c::same( 'after', 'Taken in full', order_panel::money_short( $f ) );
+        $c::same( 'says to refund', true, strpos( order_panel::block_confirm( $f ), 'not refunded' ) !== false );
+    },
     'ai-holds-paid' => function() use ( $c ) {
         $c::ai( 40 );
         $c::options( [ 'mshield_level_high_action' => 'hold_paid' ] );

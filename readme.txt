@@ -208,6 +208,7 @@ Fixes three network checks that had never worked and removes a blocking request 
 * Changed: a held order can no longer be moved to Processing or Completed from the WooCommerce app, shipping software or anything else that uses the WooCommerce API. The change is refused with a link to the review page. Before, the card could be charged and the customer told their order was on its way before MightyShield put the order back on hold. The link is also in the order's private notes, which the app shows.
 * Changed: an order that gets a review email no longer also sends the low-rating alert.
 * Fixed: a background AI review that held an unpaid order ended its own background job partway through, which left the order in the review queue and stopped other jobs waiting behind it.
+* Fixed: a background AI review could hold an order while the customer was still answering their bank's 3-D Secure prompt. The payment went through, but the order said nothing had been charged and that there was nothing to refund.
 * Fixed: Approve or Block on an order somebody else had already decided is now refused. Approving an order that had just been blocked could take it out of Cancelled.
 * Fixed: clicking Approve twice, or two people deciding at the same moment, could run the decision twice and email the customer twice. One decision is made at a time now.
 * Fixed: Block on a card reserved through the official Stripe plugin released the money but left the order waiting in the queue. Stripe is asked whether the money was released, and the order is cancelled when it was.

@@ -62,7 +62,7 @@ class order_panel {
      */
     public static function block_confirm( $order ) {
 
-        if( response::is_detained( $order ) ) {
+        if( self::never_charged( $order ) ) {
             return __( 'Block this order? It is cancelled and the address is blocked. Nothing was charged.', 'mighty-shield' );
         }
 
@@ -711,7 +711,7 @@ class order_panel {
      */
     public static function money_state( $order ) {
 
-        if( response::is_detained( $order ) ) {
+        if( self::never_charged( $order ) ) {
             return __( 'Nothing was charged. The order never reached the payment processor.', 'mighty-shield' );
         }
 
@@ -728,6 +728,23 @@ class order_panel {
     }
 
     /**
+     * Whether an order was stopped before payment and is still unpaid.
+     *
+     * The mark says how it was held, not what has happened since. A payment
+     * recorded later wins, or Block would say there is nothing to refund.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    public static function never_charged( $order ) {
+
+        return response::is_detained( $order ) && ! self::has_money( $order );
+
+    }
+
+    /**
      * The same answer, short enough for a table column.
      *
      * @since   1.9.6
@@ -737,7 +754,7 @@ class order_panel {
      */
     public static function money_short( $order ) {
 
-        if( response::is_detained( $order ) )        return __( 'Never charged', 'mighty-shield' );
+        if( self::never_charged( $order ) )        return __( 'Never charged', 'mighty-shield' );
         if( ai_capture::is_authorized( $order ) )    return __( 'Reserved, not taken', 'mighty-shield' );
         if( ! self::has_money( $order ) )              return __( 'No payment yet', 'mighty-shield' );
 
@@ -761,7 +778,7 @@ class order_panel {
 
         if( ! is_a( $order, 'WC_Order' ) ) return '';
 
-        if( response::is_detained( $order ) ) {
+        if( self::never_charged( $order ) ) {
             return __( 'Stopped before payment', 'mighty-shield' );
         }
 
@@ -850,7 +867,7 @@ class order_panel {
      */
     public static function approve_label( $order ) {
 
-        return ! response::is_detained( $order ) && ai_capture::is_authorized( $order )
+        return ai_capture::is_authorized( $order )
             ? __( 'Approve and capture', 'mighty-shield' )
             : __( 'Approve', 'mighty-shield' );
 
@@ -866,7 +883,7 @@ class order_panel {
      */
     public static function decision_hint( $order ) {
 
-        if( response::is_detained( $order ) ) {
+        if( self::never_charged( $order ) ) {
             return __( 'Approve sends the customer back to pay. Block cancels the order and blocks the IP. There is nothing to refund.', 'mighty-shield' );
         }
 
@@ -1294,7 +1311,7 @@ class order_panel {
 
         // Take reserved money first. An order must never move on the strength
         // of money that did not actually move.
-        $captured = ! response::is_detained( $order ) && ai_capture::is_authorized( $order );
+        $captured = ai_capture::is_authorized( $order );
 
         if( $captured ) {
 
@@ -1369,7 +1386,7 @@ class order_panel {
         // authorization to void and nothing to refund. Without this branch it
         // would fall through to the captured-payment path and tell the merchant
         // their money was taken and needs refunding, which is simply untrue.
-        if( response::is_detained( $order ) ) {
+        if( self::never_charged( $order ) ) {
 
             $order->add_order_note( 'MightyShield: ' . __( 'Blocked in review. No payment was ever taken, so there is nothing to refund.', 'mighty-shield' ) );
             $order->save();

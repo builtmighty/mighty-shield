@@ -861,7 +861,7 @@ class fraud_review {
      */
     private static function reason_tone( $order ) {
 
-        if( response::is_detained( $order ) ) return 'is-danger';
+        if( order_panel::never_charged( $order ) ) return 'is-danger';
         if( (string) $order->get_meta( '_mshield_hold' ) !== '' )    return 'is-warn';
         if( (string) $order->get_meta( '_mshield_card_flagged' ) === 'yes' ) return 'is-warn';
 

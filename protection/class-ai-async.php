@@ -227,7 +227,6 @@ class ai_async {
         // then rate it on the model's opinion alone -- which is the shape of
         // the 1.8.1 engine this one replaced.
         risk_context::reset();
-        response::in_background( true );
 
         try {
 
@@ -248,7 +247,10 @@ class ai_async {
 
             $verdict = risk_context::evaluate();
 
-            $action = self::action_for( $order, risk_levels::action( $verdict['risk_level'] ) );
+            // Payment has started, or has gone through. Even an order that is
+            // still Pending may have a shopper answering their bank's 3-D
+            // Secure prompt, so nothing here may claim to stop a charge.
+            $action = actions::resolve_post_payment( risk_levels::action( $verdict['risk_level'] ), $order );
 
             $exempt = exempt::suppresses_action_for_order( $order );
 
@@ -296,7 +298,6 @@ class ai_async {
 
         } finally {
 
-            response::in_background( false );
             risk_context::reset();
 
         }
@@ -318,43 +319,6 @@ class ai_async {
 
         // The New order email was waiting to hear whether the order is held.
         review_email::stop_waiting( $order->get_id() );
-
-    }
-
-    /**
-     * What this verdict can still do to the order, at this moment.
-     *
-     * resolve_post_payment() is the right answer for the card pass, which only
-     * ever runs for a real card processor once money has moved. On its own it
-     * is the wrong answer here: this review is scheduled from
-     * woocommerce_checkout_order_processed, which runs BEFORE process_payment,
-     * so on a bank transfer, cheque or cash-on-delivery order there may be no
-     * money at all fifteen seconds later.
-     *
-     * Collapsing a refusal to hold_paid on one of those wrote the money has
-     * been taken onto an order nobody had paid for -- and order_panel's
-     * has_money() reads that same meta, so Approve then skipped its own guard
-     * against moving an unpaid order to Processing and the merchant shipped
-     * against a bank transfer that never arrived.
-     *
-     * @since   3.0.0
-     *
-     * @param   \WC_Order   $order
-     * @param   string      $action
-     * @return  string
-     */
-    private static function action_for( $order, $action ) {
-
-        // Paid, or the funds are reserved: the card pass's assumption holds,
-        // and refusing or authorizing really are off the table.
-        if( $order->is_paid() || $order->get_date_paid() ) {
-            return actions::resolve_post_payment( $action, $order );
-        }
-
-        // Otherwise the order is in exactly the position the inline path would
-        // have found it in, so it gets the inline answer -- which knows about
-        // offline gateways and routes them to an unpaid hold.
-        return actions::resolve( $action, $order );
 
     }
 

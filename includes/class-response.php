@@ -450,29 +450,6 @@ class response {
     }
 
     /**
-     * Set while a background job, not a checkout, is deciding about an order.
-     *
-     * @since   3.2.0
-     */
-    private static $in_background = false;
-
-    /**
-     * Bracket a background job that may hold an order.
-     *
-     * Has to be said by the job. Action Scheduler works its queue over
-     * admin-ajax, so from in here a job looks exactly like classic checkout.
-     *
-     * @since   3.2.0
-     *
-     * @param   bool    $in_background
-     */
-    public static function in_background( $in_background ) {
-
-        self::$in_background = (bool) $in_background;
-
-    }
-
-    /**
      * Hold an order before payment, whichever way this request allows.
      *
      * @since   3.2.0
@@ -481,15 +458,6 @@ class response {
      * @param   string      $reason
      */
     private static function detain( $order, $reason ) {
-
-        // No shopper to redirect and no payment about to run, so the hold is
-        // all there is to do. detain_classic() ends the request, which here
-        // killed the job before it could take the order out of its queue, and
-        // every other job in the same batch with it.
-        if( self::$in_background ) {
-            self::mark_detained( $order, $reason );
-            return;
-        }
 
         if( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
             self::detain_store_api( $order, $reason );
