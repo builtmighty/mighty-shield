@@ -483,7 +483,12 @@ class response {
      */
     private static function detain( $order, $reason ) {
 
-        if( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+        // By the hook before the kind of request. Payment Plugins for Stripe
+        // runs the classic checkout inside a REST request, and there the block
+        // checkout's way of stopping a payment stops nothing.
+        $classic = doing_action( 'woocommerce_checkout_order_processed' );
+
+        if( ! $classic && defined( 'REST_REQUEST' ) && REST_REQUEST ) {
             self::detain_store_api( $order, $reason );
         } else {
             self::detain_classic( $order, $reason );
@@ -518,6 +523,10 @@ class response {
         if( ! $order->needs_payment() ) {
             self::hold_paid( $order, $reason );
         }
+
+        // Marked now, in case something fails before the handler below runs. The
+        // order stays Pending then, and the customer can pay it from their account.
+        $order->update_meta_data( '_mshield_hold', 'paid' );
 
         // Even then, because a free trial can turn out to need a card once
         // WooCommerce Subscriptions has had its turn.
@@ -621,6 +630,8 @@ class response {
 
         $order->update_meta_data( '_mshield_detained', 'yes' );
         $order->update_meta_data( '_mshield_flagged', 'detained' );
+        // From an earlier try whose card was declined, or detain_store_api().
+        $order->delete_meta_data( '_mshield_hold' );
         $order->add_order_note( $note );
 
         // update_status() saves, so no separate save() call is needed.

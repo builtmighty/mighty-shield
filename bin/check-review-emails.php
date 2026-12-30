@@ -1469,6 +1469,14 @@ $checks = [
         $o->update_status( 'processing' );
         $c::same( 'reserved by the gateway itself', 'Check with processor', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
 
+        // The same settings on its Google Pay.
+        $o = $c::parcel();
+        $o->set_payment_method( 'stripe_googlepay' );
+        response::hold_paid( $o, 'Check.' );
+        $o->set_transaction_id( 'ch_check' );
+        $o->update_status( 'processing' );
+        $c::same( 'reserved with Google Pay', 'Check with processor', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+
         // An invoice nobody has paid.
         $o = $c::parcel();
         response::hold_paid( $o, 'Check.' );
@@ -1721,6 +1729,7 @@ $checks = [
             return apply_filters( 'rest_post_dispatch', new WP_REST_Response( [ 'status' => 'needs-review' ] ), rest_get_server(), new WP_REST_Request( 'POST', $route ) )->get_data()['status'];
         };
         $c::same( 'block checkout', 'on-hold', $ask( '/wc/store/v1/checkout' ) );
+        $c::same( 'the same, spelt another way', 'on-hold', $ask( '/WC/Store/v1/checkout' ) );
         $c::same( 'the app', 'needs-review', $ask( '/wc/v3/orders/1' ) );
     },
     // Captured in the Stripe dashboard, and nothing has told the order yet.
@@ -1743,6 +1752,86 @@ $checks = [
             $c::same( $object . ' says', true, strpos( $said[0], $says ) !== false );
         }
         $gateways = $was;
+    },
+    // Payment Plugins for Stripe runs the classic checkout inside a REST request.
+    'classic-checkout-inside-rest' => function() use ( $c ) {
+        if( ! defined( 'REST_REQUEST' ) ) define( 'REST_REQUEST', true );
+        global $wp_filter;
+        $hook = 'woocommerce_checkout_order_processed';
+        $kept = $wp_filter[ $hook ] ?? null;
+        unset( $wp_filter[ $hook ] );
+        $o = $c::parcel();
+        add_action( $hook, function() use ( $o ) { response::dispatch( $o, 'hold_unpaid', 'Check.' ); }, 50 );
+        $end = function() { throw new \Exception( 'ended' ); };
+        add_filter( 'mshield_detained_redirect', $end );
+        $ended = false;
+        try { do_action( $hook, $o->get_id(), [], $o ); } catch( \Exception $e ) { $ended = true; }
+        remove_filter( 'mshield_detained_redirect', $end );
+        if( $kept ) $wp_filter[ $hook ] = $kept; else unset( $wp_filter[ $hook ] );
+        $c::same( 'ends before the payment', true, $ended );
+        $c::same( 'held', 'needs-review', $c::status( $o ) );
+    },
+    // The block checkout fell over after we had marked the order and before the
+    // payment, and the customer paid it from their account.
+    'block-checkout-stopped-short' => function() use ( $c ) {
+        $o = $c::parcel();
+        response::detain_store_api( $o, 'Check.' );
+        wc_get_order( $o->get_id() )->payment_complete( 'x' );
+        $c::same( 'paid elsewhere', 'needs-review', $c::status( $o ) );
+        $c::same( 'money', 'Taken in full', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+    },
+    // Reserved and declined on the first try, stopped before payment on the second.
+    'declined-then-stopped' => function() use ( $c ) {
+        $o = $c::order( 'stripe_cc' );
+        $o->update_meta_data( '_mshield_hold', 'authorized' );
+        $o->update_meta_data( '_payment_intent_id', 'pi_check' );
+        $o->save();
+        $c::hold_unpaid( $o );
+        $c::same( 'money', 'Never charged', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
+        $c::decide( $o, 'approve' );
+        $c::same( 'approved', 'pending', $c::status( $o ) );
+    },
+    // The pay page is a request of its own, with nothing set up for it.
+    'reserved-on-the-pay-page' => function() use ( $c ) {
+        $asked = 0;
+        add_filter( 'mshield_ai_authorize_only', $count = function( $done ) use ( &$asked ) { $asked++; return $done; } );
+        $o = $c::order( 'stripe' );
+        do_action( 'woocommerce_before_pay_action', $o );
+        $c::same( 'an ordinary order', 0, $asked );
+        $o->update_meta_data( '_mshield_hold', 'authorized' );
+        $o->save();
+        do_action( 'woocommerce_before_pay_action', $o );
+        remove_filter( 'mshield_ai_authorize_only', $count );
+        $c::same( 'one to be reserved', 1, $asked );
+        // Mid 3-D Secure, the gateway leaves this out because Stripe will not have it changed.
+        $o = $c::order( 'stripe_cc' );
+        \MightyShield\Includes\ai_capture::force_auth_only( $o );
+        $c::same( 'new payment', [ 'capture_method' => 'manual' ], apply_filters( 'wc_stripe_payment_intent_args', [ 'capture_method' => 'automatic' ], $o ) );
+        $c::same( 'payment under way', [], apply_filters( 'wc_stripe_payment_intent_args', [], $o ) );
+        \MightyShield\Includes\ai_capture::teardown();
+    },
+    'decided-while-the-ai-answers' => function() use ( $c ) {
+        $c::ai( 40 );
+        $o = $c::parcel();
+        ai_async::queue( $o );
+        $c::hold_unpaid( $o );
+        $approve = function( $pre, $args, $url ) use ( $c, $o ) {
+            if( strpos( $url, 'api.anthropic.com' ) !== false ) $c::decide( $o, 'approve' );
+            return $pre;
+        };
+        add_filter( 'pre_http_request', $approve, 1, 3 );
+        ai_async::run( $o->get_id() );
+        remove_filter( 'pre_http_request', $approve, 1 );
+        $c::same( 'marked after the approval', '', (string) wc_get_order( $o->get_id() )->get_meta( '_mshield_hold' ) );
+        $c::same( 'still approved', 'clean', (string) wc_get_order( $o->get_id() )->get_meta( '_mshield_review' ) );
+
+        // Called fraud before the review has run: the review still counts.
+        $o = $c::parcel();
+        ai_async::queue( $o );
+        \MightyShield\Protection\outcomes::set_manual( wc_get_order( $o->get_id() ), 'fraud' );
+        ai_async::run( $o->get_id() );
+        wc_get_order( $o->get_id() )->payment_complete( 'x' );
+        $c::same( 'called fraud first', 'needs-review', $c::status( $o ) );
     },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );

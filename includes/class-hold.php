@@ -139,6 +139,8 @@ class hold {
 
         add_filter( 'rest_post_dispatch', [ __CLASS__, 'hide_from_shopper' ], 10, 3 );
 
+        add_action( 'woocommerce_before_pay_action', [ __CLASS__, 'reserve_again' ] );
+
         // Last, so nothing changes the status after this has looked at it.
         add_action( 'woocommerce_before_order_object_save', [ __CLASS__, 'before_save' ], PHP_INT_MAX );
         add_action( 'woocommerce_pre_payment_complete', [ __CLASS__, 'payment_starts' ] );
@@ -336,6 +338,22 @@ class hold {
     }
 
     /**
+     * Reserve the card a customer tries on the pay page, when the one before
+     * it was to be reserved and was declined.
+     *
+     * Reserving is arranged for one request, and paying from there is another.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     */
+    public static function reserve_again( $order ) {
+
+        if( (string) $order->get_meta( '_mshield_hold' ) === 'authorized' && ! self::is_placed( $order ) ) ai_capture::force_auth_only( $order );
+
+    }
+
+    /**
      * Whether an order has got far enough for there to be something to hold.
      *
      * @since   3.2.0
@@ -380,7 +398,7 @@ class hold {
         // for the ones it has charged.
         $paying  = isset( self::$paying[ $order->get_id() ] );
         $guessed = ! $paying && ( (string) $order->get_transaction_id() === ''
-            || $order->get_payment_method() === 'stripe_cc'
+            || strpos( (string) $order->get_payment_method(), 'stripe_' ) === 0
             || (string) $stored->get_meta( '_mshield_hold' ) === 'authorized' );
 
         if( $unpaid || $guessed ) $order->set_date_paid( $stored->get_date_paid() );
@@ -726,7 +744,8 @@ class hold {
      */
     public static function hide_from_shopper( $response, $server, $request ) {
 
-        if( ! $response instanceof \WP_REST_Response || strpos( $request->get_route(), '/wc/store/' ) !== 0 ) return $response;
+        // WordPress does not mind how a route is capitalised, so neither can this.
+        if( ! $response instanceof \WP_REST_Response || stripos( $request->get_route(), '/wc/store/' ) !== 0 ) return $response;
 
         $data = $response->get_data();
 

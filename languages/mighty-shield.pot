@@ -4,7 +4,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: MightyShield 3.1.0\n"
 "Report-Msgid-Bugs-To: https://builtmighty.com\n"
-"POT-Creation-Date: 2026-12-30 20:49+0000\n"
+"POT-Creation-Date: 2026-12-30 21:04+0000\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -580,7 +580,7 @@ msgid_plural "Across your last %s rated orders, enforcing would have refused not
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-response.php:817
+#: includes/class-response.php:828
 msgid "Acted on it"
 msgstr ""
 
@@ -854,7 +854,7 @@ msgid "An order placed before MightyShield was installed, or while it was switch
 msgstr ""
 
 #. translators: 1: the order's trust rating, 2: the High threshold, 3: order number, 4: risk level, 5: what MightyShield did, 6: customer name, 7: customer email, 8: a note about other low-rated orders, or nothing, 9: link to the order.
-#: includes/class-response.php:812
+#: includes/class-response.php:823
 msgid "An order rated %1$s out of 100, at or below %2$s, the point where your settings hold an order.\n\nOrder: #%3$d\nRating: %1$s (%4$s)\nWhat MightyShield did: %5$s\nCustomer: %6$s (%7$s)\n\n%8$s\n\nReview this order: %9$s"
 msgstr ""
 
@@ -949,7 +949,7 @@ msgstr ""
 msgid "Approve takes the money and moves the order to Processing. Block releases the authorization, cancels the order and blocks the IP, leaving nothing to refund."
 msgstr ""
 
-#: includes/class-hold.php:776
+#: includes/class-hold.php:795
 msgid "Approved in review."
 msgstr ""
 
@@ -1272,7 +1272,7 @@ msgstr ""
 msgid "By time, by what happened, or by searching for an address, an email or a reason."
 msgstr ""
 
-#: includes/class-ai-capture.php:418 includes/class-ai-capture.php:450
+#: includes/class-ai-capture.php:420 includes/class-ai-capture.php:452
 msgid "Capture failed."
 msgstr ""
 
@@ -1281,7 +1281,7 @@ msgstr ""
 msgid "Capture failed: %s. The order is still held for review."
 msgstr ""
 
-#: includes/class-ai-capture.php:470
+#: includes/class-ai-capture.php:472
 msgid "Capturing is not supported for this gateway."
 msgstr ""
 
@@ -2157,11 +2157,11 @@ msgstr ""
 msgid "Flagged by its rating"
 msgstr ""
 
-#: includes/class-response.php:1201
+#: includes/class-response.php:1212
 msgid "Flagged by the risk rating."
 msgstr ""
 
-#: includes/class-response.php:705
+#: includes/class-response.php:716
 msgid "Flagged for review."
 msgstr ""
 
@@ -2363,15 +2363,15 @@ msgstr ""
 msgid "Held by its rating"
 msgstr ""
 
-#: includes/class-response.php:934
+#: includes/class-response.php:945
 msgid "Held for review. Do not ship this order until somebody approves it."
 msgstr ""
 
-#: includes/class-response.php:879
+#: includes/class-response.php:890
 msgid "Held for review. The card was authorized but not charged. Approving captures the payment; refusing voids it with nothing to refund."
 msgstr ""
 
-#: includes/class-response.php:880
+#: includes/class-response.php:891
 msgid "Held for review. This payment method cannot authorize without charging, so it was handled as a hold before payment instead."
 msgstr ""
 
@@ -2997,7 +2997,7 @@ msgid "MightyShield emails you when something needs a person: an AI review that 
 msgstr ""
 
 #. translators: 1: order number, 2: why it was flagged, 3: customer name, 4: customer email, 5: IP address, 6: link to the order.
-#: includes/class-response.php:747
+#: includes/class-response.php:758
 msgid "MightyShield flagged an order.\n\nOrder: #%1$d\nReason: %2$s\nCustomer: %3$s (%4$s)\nIP: %5$s\n\nReview this order: %6$s"
 msgstr ""
 
@@ -3123,7 +3123,7 @@ msgstr ""
 msgid "MightyShield:"
 msgstr ""
 
-#: includes/class-hold.php:784
+#: includes/class-hold.php:803
 msgid "MightyShield: approved in review."
 msgstr ""
 
@@ -3131,7 +3131,7 @@ msgstr ""
 msgid "MightyShield: blocked in review."
 msgstr ""
 
-#: includes/class-response.php:627
+#: includes/class-response.php:638
 msgid "MightyShield: detained for review."
 msgstr ""
 
@@ -3140,20 +3140,20 @@ msgstr ""
 msgid "MightyShield: do not ship this order yet. Approve or deny it here: %s"
 msgstr ""
 
-#: includes/class-response.php:616
+#: includes/class-response.php:625
 msgid "MightyShield: held for review before payment. No charge has been attempted and the payment processor was never contacted."
 msgstr ""
 
-#: includes/class-hold.php:413
+#: includes/class-hold.php:431
 msgid "MightyShield: held for review."
 msgstr ""
 
-#: includes/class-hold.php:869
+#: includes/class-hold.php:888
 msgid "MightyShield: moved from On hold to Needs Review, which is where held orders are kept now. It is still waiting for a decision."
 msgstr ""
 
 #. translators: 1: order status, e.g. Processing. 2: link to the review page.
-#: includes/class-hold.php:498
+#: includes/class-hold.php:516
 msgid "MightyShield: not moved to %1$s, because this order is held for review. Approve or deny it here: %2$s"
 msgstr ""
 
@@ -3161,15 +3161,15 @@ msgstr ""
 msgid "MightyShield: payment being retried."
 msgstr ""
 
-#: includes/class-hold.php:1060
+#: includes/class-hold.php:1079
 msgid "MightyShield: put back On hold, because MightyShield was deactivated. This order was still waiting for a decision, so check it before you ship it."
 msgstr ""
 
-#: includes/class-response.php:673
+#: includes/class-response.php:684
 msgid "MightyShield: released for payment."
 msgstr ""
 
-#: includes/class-response.php:672
+#: includes/class-response.php:683
 msgid "MightyShield: released from review. The customer can now pay for this order."
 msgstr ""
 
@@ -3253,7 +3253,7 @@ msgid "Needs 20 rated orders; %s so far."
 msgstr ""
 
 #. translators: %s: number of orders.
-#: includes/class-hold.php:170
+#: includes/class-hold.php:172
 msgid "Needs Review <span class=\"count\">(%s)</span>"
 msgid_plural "Needs Review <span class=\"count\">(%s)</span>"
 msgstr[0] ""
@@ -3589,7 +3589,7 @@ msgstr ""
 msgid "Nothing yet."
 msgstr ""
 
-#: includes/class-response.php:817
+#: includes/class-response.php:828
 msgid "Nothing — MightyShield is in Observe mode"
 msgstr ""
 
@@ -3757,7 +3757,7 @@ msgid "Order"
 msgstr ""
 
 #. translators: 1: order number, 2: link to the review page.
-#: includes/class-response.php:1087
+#: includes/class-response.php:1098
 msgid "Order #%1$s is held for review, so its status was not changed. Approve or deny it here first: %2$s"
 msgstr ""
 
@@ -3968,7 +3968,7 @@ msgstr ""
 msgid "Past 7 days"
 msgstr ""
 
-#: includes/class-ai-capture.php:457
+#: includes/class-ai-capture.php:459
 msgid "PayPal did not capture the authorization. Check the order notes."
 msgstr ""
 
@@ -4784,11 +4784,11 @@ msgstr ""
 msgid "Stripe Radar, or your processor's own fraud scoring, called this payment elevated or highest risk."
 msgstr ""
 
-#: includes/class-ai-capture.php:444
+#: includes/class-ai-capture.php:446
 msgid "Stripe did not capture the authorization. Check the order notes."
 msgstr ""
 
-#: includes/class-ai-capture.php:433 includes/class-ai-capture.php:572
+#: includes/class-ai-capture.php:435 includes/class-ai-capture.php:574
 msgid "Stripe order handler unavailable."
 msgstr ""
 
@@ -5280,7 +5280,7 @@ msgstr ""
 msgid "The page's scripts never ran. A few people block scripts; most automated checkouts do too."
 msgstr ""
 
-#: includes/class-ai-capture.php:405 includes/class-ai-capture.php:541
+#: includes/class-ai-capture.php:407 includes/class-ai-capture.php:543
 msgid "The payment gateway for this order is not available."
 msgstr ""
 
@@ -5296,7 +5296,7 @@ msgstr ""
 msgid "The postal service does not recognise it. Checked against USPS records, US addresses only."
 msgstr ""
 
-#: includes/class-ai-capture.php:594
+#: includes/class-ai-capture.php:596
 msgid "The processor did not confirm the authorization was cancelled."
 msgstr ""
 
@@ -5419,7 +5419,7 @@ msgid "There is a fuller explanation in the %s."
 msgstr ""
 
 #. translators: %d: number of additional low-rated orders.
-#: includes/class-response.php:823
+#: includes/class-response.php:834
 msgid "There was also %d other order rated this low in the last hour."
 msgid_plural "There were also %d other orders rated this low in the last hour."
 msgstr[0] ""
@@ -5463,7 +5463,7 @@ msgstr ""
 msgid "This email has ordered repeatedly, under variations"
 msgstr ""
 
-#: includes/class-ai-capture.php:412
+#: includes/class-ai-capture.php:414
 msgid "This gateway does not support capturing."
 msgstr ""
 
@@ -5491,7 +5491,7 @@ msgstr ""
 msgid "This order was rated suspicious, but the payment method does not support additional card verification, so it proceeded without it."
 msgstr ""
 
-#: includes/class-response.php:1248
+#: includes/class-response.php:1259
 msgid "This order was set to be refused before it was created, but it already existed by the time the decision ran. It has been held for review instead, and nothing has been charged."
 msgstr ""
 
@@ -5761,7 +5761,7 @@ msgstr ""
 msgid "Verify US addresses with Smarty"
 msgstr ""
 
-#: includes/class-ai-capture.php:610
+#: includes/class-ai-capture.php:612
 msgid "Voiding is not supported for this gateway."
 msgstr ""
 
@@ -6181,7 +6181,7 @@ msgid "Your {site_title} order has been received!"
 msgstr ""
 
 #. translators: 1: why the order was flagged, 2: order number.
-#: includes/class-response.php:741
+#: includes/class-response.php:752
 msgid "[MightyShield] %1$s on order #%2$d"
 msgstr ""
 
@@ -6203,7 +6203,7 @@ msgid "[MightyShield] Bot challenge is misconfigured"
 msgstr ""
 
 #. translators: 1: trust rating, 2: order number.
-#: includes/class-response.php:839
+#: includes/class-response.php:850
 msgid "[MightyShield] Order #%2$d rated %1$s/100"
 msgstr ""
 
@@ -6414,12 +6414,12 @@ msgstr ""
 msgid "were fraud"
 msgstr ""
 
-#: includes/class-hold.php:164 includes/class-hold.php:187
+#: includes/class-hold.php:166 includes/class-hold.php:189
 msgctxt "Order status"
 msgid "Needs Review"
 msgstr ""
 
-#: includes/class-hold.php:191
+#: includes/class-hold.php:193
 msgctxt "Order status"
 msgid "On hold"
 msgstr ""

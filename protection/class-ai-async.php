@@ -187,8 +187,8 @@ class ai_async {
         // Rate order, or the merchant switching back to inline mid-flight.
         if( (string) $order->get_meta( '_mshield_ai_queued' ) === '' ) return;
 
-        // Rated already, or decided by a person, who outranks it.
-        if( (string) $order->get_meta( '_mshield_ai_rating' ) !== '' || (string) $order->get_meta( '_mshield_review' ) !== '' ) {
+        // Rated already, or approved by a person, who outranks it.
+        if( (string) $order->get_meta( '_mshield_ai_rating' ) !== '' || self::is_approved( $order ) ) {
             self::dequeue( $order );
             return;
         }
@@ -242,6 +242,13 @@ class ai_async {
             // marked for review, and never an order already floored. A no is a
             // finished run, not a failed one, so the mark comes off.
             if( ! ai_reviewer::review_async( $order ) ) {
+                self::dequeue( $order );
+                return;
+            }
+
+            // Read again: the answer takes seconds, and somebody may have
+            // approved the order in the meantime.
+            if( self::is_approved( wc_get_order( $order_id ) ) ) {
                 self::dequeue( $order );
                 return;
             }
@@ -302,6 +309,21 @@ class ai_async {
             risk_context::reset();
 
         }
+
+    }
+
+    /**
+     * Whether a person has let an order go. Fraud is a verdict as well, but
+     * one that the review can only agree with.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order|false $order
+     * @return  bool
+     */
+    private static function is_approved( $order ) {
+
+        return $order instanceof \WC_Order && ! \in_array( (string) $order->get_meta( '_mshield_review' ), [ '', 'fraud' ], true );
 
     }
 

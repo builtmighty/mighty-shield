@@ -178,7 +178,9 @@ class ai_capture {
 
             case 'stripe_cc':
                 return self::hook( 'wc_stripe_payment_intent_args', function( $args, $intent_order = null ) {
-                    if( self::is_target( $intent_order ) ) $args['capture_method'] = 'manual';
+                    // Left out while a 3-D Secure prompt is open, when Stripe
+                    // does not take a change to it. The first try set it.
+                    if( self::is_target( $intent_order ) && isset( $args['capture_method'] ) ) $args['capture_method'] = 'manual';
                     return $args;
                 }, 10, 2 );
 
