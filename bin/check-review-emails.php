@@ -684,6 +684,74 @@ $checks = [
         $c::same( 'offered to the app', [ 'needs-review' => 'Needs Review' ], array_intersect_key( wp_list_pluck( $totals, 'name', 'slug' ), [ 'needs-review' => 1 ] ) );
     },
 
+    // Approve sends an order where it was headed when it was held. Set by hand
+    // here, which leaves it headed for the status it had.
+    'approve-returns' => function() use ( $c ) {
+        foreach( [
+            // from, method, paid first, expected, New order emails after approval
+            [ 'processing', 'cod', true, 'processing', 1 ],
+            [ 'processing', 'cod', false, 'processing', 1 ],
+            [ 'on-hold', 'bacs', false, 'on-hold', 1 ],
+            [ 'pending', 'cod', false, 'pending', 0 ],
+            [ 'completed', 'cod', true, 'completed', 0 ],
+            [ 'cancelled', 'cod', false, 'cancelled', 0 ],
+        ] as list( $from, $method, $paid, $to, $emails ) ) {
+            $o = $c::order( $method );
+            if( $paid ) $o->payment_complete();
+            if( wc_get_order( $o->get_id() )->get_status() !== $from ) wc_get_order( $o->get_id() )->update_status( $from );
+            $c::end_request();
+            wc_get_order( $o->get_id() )->update_status( 'needs-review' );
+            $c::same( $from . ' waits for a decision', true, \MightyShield\Admin\order_panel::needs_decision( wc_get_order( $o->get_id() ) ) );
+            $c::same( $from . ' is in the queue', true, in_array( $o->get_id(), \MightyShield\Admin\fraud_review::pending_ids(), true ) );
+            $c::$sent = [];
+            $r = $c::decide( $o, 'approve' );
+            $c::end_request();
+            $f = wc_get_order( $o->get_id() );
+            $c::same( $from . ' result', 'success', $r[1] );
+            $c::same( $from . ' goes to', $to, $f->get_status() );
+            $c::same( $from . ' verdict', 'clean', $f->get_meta( '_mshield_review' ) );
+            $c::same( $from . ' New order emails', $emails, $c::count( 'new_order' ) );
+            $c::same( $from . ' still in the queue', false, in_array( $o->get_id(), \MightyShield\Admin\fraud_review::pending_ids(), true ) );
+        }
+    },
+
+    // Held a second time by hand, after somebody had already cleared it.
+    'approve-twice' => function() use ( $c ) {
+        $o = $c::order();
+        $o->update_status( 'processing' );
+        foreach( [ 1, 2 ] as $time ) {
+            wc_get_order( $o->get_id() )->update_status( 'needs-review' );
+            $c::same( 'waits, time ' . $time, true, \MightyShield\Admin\order_panel::needs_decision( wc_get_order( $o->get_id() ) ) );
+            $c::same( 'in the queue, time ' . $time, true, in_array( $o->get_id(), \MightyShield\Admin\fraud_review::pending_ids(), true ) );
+            $c::decide( $o, 'approve' );
+            $c::same( 'status, time ' . $time, 'processing', $c::status( $o ) );
+        }
+    },
+
+    // The card is reserved, and there is no such charge to take.
+    'review-capture-fails' => function() use ( $c ) {
+        $o = $c::order( 'stripe' );
+        $o->update_meta_data( '_mshield_hold', 'authorized' );
+        $o->update_meta_data( '_stripe_charge_captured', 'no' );
+        $o->update_status( 'needs-review' );
+        $c::$sent = [];
+        $r = $c::decide( $o, 'approve' );
+        $c::same( 'result', 'error', $r[1] );
+        $c::same( 'status', 'needs-review', $c::status( $o ) );
+        $c::same( 'emails', 0, count( $c::$sent ) );
+    },
+
+    'review-deny' => function() use ( $c ) {
+        foreach( [ false, true ] as $paid ) {
+            $o = $c::order( 'bacs' );
+            if( $paid ) $o->payment_complete(); else $o->update_status( 'on-hold' );
+            wc_get_order( $o->get_id() )->update_status( 'needs-review' );
+            $r = $c::decide( $o, 'block' );
+            $c::same( 'status', 'cancelled', $c::status( $o ) );
+            $c::same( 'told to refund', $paid, strpos( $r[0], 'so refund it' ) !== false );
+        }
+    },
+
     'stripe-observe' => function() use ( $c ) {
         $c::options( [ 'mshield_enforcement_mode' => 'observe' ] );
         $o = $c::order( 'stripe' );

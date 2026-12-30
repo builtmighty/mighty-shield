@@ -17,6 +17,7 @@ namespace MightyShield\Admin;
 
 defined( 'ABSPATH' ) || exit;
 
+use MightyShield\Includes\hold;
 use MightyShield\Includes\rescore;
 use MightyShield\Includes\settings;
 use MightyShield\Includes\response;
@@ -146,7 +147,7 @@ class fraud_review {
             // Card-signal flags land on orders that already paid, so they can
             // be processing rather than on-hold. Restricting to on-hold would
             // hide exactly the orders that still need stopping before they ship.
-            'status'   => [ 'on-hold', 'processing' ],
+            'status'   => [ hold::STATUS, 'on-hold', 'processing' ],
             'limit'    => -1,
             'return'   => 'ids',
             // Resolved to a plain ID list by pending_ids() rather than expressed
@@ -200,6 +201,7 @@ class fraud_review {
         // so the queue only ever showed detained and card-flagged orders, and
         // looked empty on a store that had neither.
         $held = array_merge(
+            array_map( 'intval', (array) wc_get_orders( [ 'status' => hold::STATUS, 'limit' => -1, 'return' => 'ids' ] ) ),
             self::by_meta( '_mshield_detained', 'yes' ),
             self::by_meta( '_mshield_hold' ),
             self::by_meta( '_mshield_flagged' ),
@@ -251,7 +253,7 @@ class fraud_review {
             : [ 'key' => $key, 'value' => $value ];
 
         return array_map( 'intval', (array) wc_get_orders( [
-            'status'     => [ 'on-hold', 'processing' ],
+            'status'     => [ hold::STATUS, 'on-hold', 'processing' ],
             'limit'      => -1,
             'return'     => 'ids',
             'meta_query' => [ $clause ],
@@ -274,7 +276,7 @@ class fraud_review {
     private static function decided( $key ) {
 
         return array_map( 'intval', (array) wc_get_orders( [
-            'status'     => [ 'on-hold', 'processing' ],
+            'status'     => [ hold::STATUS, 'on-hold', 'processing' ],
             'limit'      => -1,
             'return'     => 'ids',
             'meta_query' => [ [ 'key' => $key, 'value' => '', 'compare' => '!=' ] ],

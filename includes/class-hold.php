@@ -27,6 +27,14 @@ class hold {
     const STATUS = 'needs-review';
 
     /**
+     * Order meta: the status the order was going to when it was held, which is
+     * where Approve sends it.
+     *
+     * @since   3.2.0
+     */
+    private const HEADED_FOR = '_mshield_headed_for';
+
+    /**
      * Register the hooks.
      *
      * @since   3.2.0
@@ -51,6 +59,9 @@ class hold {
         add_filter( 'woocommerce_valid_order_statuses_for_payment_complete', [ __CLASS__, 'beside_on_hold' ] );
         add_filter( 'woocommerce_reports_order_statuses', [ __CLASS__, 'beside_on_hold' ] );
         add_filter( 'wc_order_is_editable', [ __CLASS__, 'editable' ], 10, 2 );
+
+        // Last, so nothing changes the status after this has looked at it.
+        add_action( 'woocommerce_before_order_object_save', [ __CLASS__, 'before_save' ], PHP_INT_MAX );
 
     }
 
@@ -131,6 +142,110 @@ class hold {
     public static function editable( $editable, $order ) {
 
         return $editable || ( $order instanceof \WC_Order && $order->get_status() === self::STATUS );
+
+    }
+
+    /**
+     * Whether an order is held. The status is the whole of the answer.
+     *
+     * @since   3.2.0
+     *
+     * @param   mixed   $order
+     * @return  bool
+     */
+    public static function is_held( $order ) {
+
+        return $order instanceof \WC_Order && $order->get_status() === self::STATUS;
+
+    }
+
+    /**
+     * Look at a status change just before it is saved.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order  With the change on it, unsaved.
+     */
+    public static function before_save( $order ) {
+
+        if( ! $order instanceof \WC_Order || ! $order->get_id() ) return;
+        if( ! array_key_exists( 'status', $order->get_changes() ) ) return;
+
+        // Read again: $order has already forgotten what it is changing from.
+        $stored = wc_get_order( $order->get_id() );
+        if( ! $stored instanceof \WC_Order ) return;
+
+        if( self::is_held( $order ) && ! self::is_held( $stored ) ) {
+            $order->update_meta_data( self::HEADED_FOR, $stored->get_status() );
+        }
+
+    }
+
+    /**
+     * Where Approve will send a held order.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   bool        $captured   The money was reserved, and has just been taken.
+     * @return  string      Status, without the wc- prefix.
+     */
+    public static function destination( $order, $captured = false ) {
+
+        $to   = (string) $order->get_meta( self::HEADED_FOR );
+        $paid = $captured || $order->get_date_paid();
+
+        // A status that no longer exists, because the plugin that added it has
+        // gone, or an order created in Needs Review that never had another.
+        if( ! isset( wc_get_order_statuses()[ 'wc-' . $to ] ) || $to === self::STATUS ) $to = 'pending';
+
+        // It was waiting for money that has arrived since.
+        if( $paid && \in_array( $to, [ 'pending', 'on-hold', 'failed', 'checkout-draft' ], true ) ) {
+            $to = apply_filters( 'woocommerce_payment_complete_order_status', $order->needs_processing() ? 'processing' : 'completed', $order->get_id(), $order );
+        }
+
+        // Unpaid and headed for one of these means the customer still has to
+        // pay, and only Pending lets them.
+        return \in_array( $to, [ 'failed', 'checkout-draft' ], true ) ? 'pending' : $to;
+
+    }
+
+    /**
+     * Let a held order go, and send it where it was headed.
+     *
+     * Moves no money. Call between response::deciding( true ) and ( false ).
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   bool        $captured   The money was reserved, and has just been taken.
+     * @return  string      The status it went to.
+     */
+    public static function release( $order, $captured = false ) {
+
+        $to = self::destination( $order, $captured );
+
+        // The marks that asked for the hold are spent. A later refund can wipe
+        // the reviewer's verdict, and with these still set the order would be
+        // held all over again.
+        if( (string) $order->get_meta( '_mshield_hold' ) !== '' ) $order->update_meta_data( '_mshield_hold', 'released' );
+        if( response::is_detained( $order ) ) $order->update_meta_data( '_mshield_detained', 'released' );
+        $order->delete_meta_data( self::HEADED_FOR );
+
+        // Most gateways move the order on themselves when they take the money.
+        if( ! self::is_held( $order ) ) {
+            $order->add_order_note( 'MightyShield: ' . __( 'Approved in review.', 'mighty-shield' ) );
+            $order->save();
+            return $order->get_status();
+        }
+
+        if( $to === 'pending' ) {
+            response::release( $order );
+        } else {
+            $order->update_status( $to, __( 'MightyShield: approved in review.', 'mighty-shield' ) );
+        }
+
+        return $to;
 
     }
 

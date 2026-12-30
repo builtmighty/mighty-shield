@@ -376,7 +376,7 @@ class ai_capture {
                 // and reported "nothing to refund" while the money went back.
                 return $order->get_meta( '_mshield_hold' ) === 'authorized'
                     && ! empty( $order->get_meta( '_payment_intent_id' ) )
-                    && $order->has_status( 'on-hold' );
+                    && $order->has_status( [ 'on-hold', hold::STATUS ] );
 
             case 'ppcp-gateway':
                 return strtoupper( (string) $order->get_meta( '_ppcp_paypal_intent' ) ) === 'AUTHORIZE'
