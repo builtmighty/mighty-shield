@@ -892,6 +892,15 @@ class response {
 
         if( ! is_a( $order, 'WC_Order' ) ) return false;
 
+        // Approved before payment, so whoever approved it could not have known
+        // what the card would turn out to be. That needs a fresh decision. Once
+        // only: approving it again releases this hold and settles it.
+        if( ! self::is_deciding()
+            && (string) $order->get_meta( '_mshield_detained' ) === 'released'
+            && (string) $order->get_meta( '_mshield_hold' ) === '' ) {
+            $order->update_meta_data( '_mshield_review', '' );
+        }
+
         $order->update_meta_data( '_mshield_hold', 'paid' );
         $order->update_meta_data( '_mshield_flagged', 'risk_hold' );
         // Nothing about the money: a card has not been charged yet when this is

@@ -1477,6 +1477,25 @@ $checks = [
             $c::same( "$checkout: approved", 'processing', $c::status( $o ) );
         }
     },
+    // Approved before anybody had seen the card, which then turns out bad.
+    'bad-card-after-approval' => function() use ( $c ) {
+        $o = $c::parcel();
+        $c::hold_unpaid( $o );
+        $c::decide( $o, 'approve' );
+        wc_get_order( $o->get_id() )->payment_complete( 'x' );
+        $c::same( 'paid', 'processing', $c::status( $o ) );
+        $c::end_request();
+        $c::$sent = [];
+        response::hold_paid( wc_get_order( $o->get_id() ), 'Bad card.' );
+        $c::end_request();
+        $c::same( 'bad card', 'needs-review', $c::status( $o ) );
+        $c::same( 'in the queue', true, in_array( $o->get_id(), \MightyShield\Admin\fraud_review::pending_ids(), true ) );
+        $c::emails( 0, 1 );
+        // The person who approves it now has seen the card.
+        $c::decide( $o, 'approve' );
+        response::hold_paid( wc_get_order( $o->get_id() ), 'Again.' );
+        $c::same( 'approved again', 'processing', $c::status( $o ) );
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );
