@@ -135,6 +135,8 @@ if( function_exists( 'as_unschedule_all_actions' ) ) {
     as_unschedule_all_actions( 'mshield_backfill_batch' );
     // New order emails still waiting for a check.
     as_unschedule_all_actions( 'mshield_send_new_order' );
+    // Held orders still to be moved to Needs Review.
+    as_unschedule_all_actions( 'mshield_move_held' );
 }
 
 // Network options, which live once for the whole network rather than per site.

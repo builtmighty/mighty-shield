@@ -247,6 +247,17 @@ class mshield_email_check {
         return $ids;
     }
 
+    /** An order as 3.1.0 left it: On hold, with these marks on it. */
+    public static function old_hold( $method, $marks, $paid = false ) {
+        $order = self::order( $method );
+        $order->update_status( 'on-hold' );
+        $order = wc_get_order( $order->get_id() );
+        foreach( $marks as $key => $value ) $order->update_meta_data( '_mshield_' . $key, $value );
+        if( $paid ) $order->set_date_paid( time() );
+        $order->save();
+        return $order;
+    }
+
     /** What happens when the checkout request ends. */
     public static function end_request() {
         if( class_exists( '\MightyShield\Includes\review_email' ) && method_exists( '\MightyShield\Includes\review_email', 'end_of_request' ) ) {
@@ -879,6 +890,65 @@ $checks = [
             if( $from !== 'pending' ) $o->update_status( $from );
             $c::end_request();
             $c::same( 'by hand from ' . $from, [ 'mshield_review_order' ], $c::sends( function() use ( $o ) { wc_get_order( $o->get_id() )->update_status( 'needs-review', '', true ); } ) );
+        }
+    },
+
+    // Updating a store that has orders held the old way.
+    'old-holds-move' => function() use ( $c ) {
+        // Any this site already had go first, so the count below is of these.
+        while( get_option( 'mshield_held_moved' ) === 'running' ) do_action( 'mshield_move_held' );
+        $kinds = [
+            // marks, method, paid, moves, where Approve then sends it
+            'before payment'    => [ [ 'detained' => 'yes' ], 'cod', false, true, 'pending' ],
+            'reserved'          => [ [ 'hold' => 'authorized' ], 'stripe', false, true, null ],
+            'paid'              => [ [ 'hold' => 'paid' ], 'card', true, true, 'completed' ],
+            'bank transfer'     => [ [ 'hold' => 'paid' ], 'bacs', false, true, 'on-hold' ],
+            'verdict, no action' => [ [ 'hold' => 'paid', 'review' => 'fraud' ], 'card', true, true, null ],
+            'let go, unpaid'    => [ [ 'detained' => 'released', 'review' => 'clean' ], 'bacs', false, false, null ],
+            'approved'          => [ [ 'hold' => 'released', 'review' => 'clean' ], 'bacs', false, false, null ],
+            'charged on approval' => [ [ 'hold' => 'authorized', 'review' => 'clean' ], 'stripe', true, false, null ],
+            'only flagged'      => [ [ 'flagged' => 'risk_engine' ], 'bacs', false, false, null ],
+            'ordinary transfer' => [ [], 'bacs', false, false, null ],
+        ];
+        $all = [];
+        for( $i = 0; $i < 6; $i++ ) foreach( $kinds as $kind => $k ) $all[] = [ $kind, $c::old_hold( $k[1], $k[0], $k[2] ) ];
+        $c::end_request();
+        $notes = [];
+        foreach( $all as list( , $o ) ) $notes[ $o->get_id() ] = count( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ) );
+        $c::$sent = [];
+
+        delete_option( 'mshield_held_moved' );
+        \MightyShield\Includes\hold::start_moving();
+        $c::same( 'a job is waiting', true, (bool) as_next_scheduled_action( 'mshield_move_held' ) );
+        $count = function() use ( $all, $c ) { return count( array_filter( $all, function( $a ) use ( $c ) { return $c::status( $a[1] ) === 'needs-review'; } ) ); };
+        $fired = $c::fired( function() use ( $c, $count ) {
+            do_action( 'mshield_move_held' );
+            $c::same( 'after one batch', 25, $count() );
+            // The job after that one never ran, and the daily tidy-up notices.
+            as_unschedule_all_actions( 'mshield_move_held' );
+            do_action( 'mshield_daily_cleanup' );
+            $c::same( 'picked up again', true, (bool) as_next_scheduled_action( 'mshield_move_held' ) );
+            do_action( 'mshield_move_held' );
+            do_action( 'mshield_move_held' );
+        } );
+        $c::same( 'status hooks', [], $fired );
+        $c::same( 'emails', [], array_column( $c::$sent, 'id' ) );
+        $c::same( 'finished', 'done', get_option( 'mshield_held_moved' ) );
+        as_unschedule_all_actions( 'mshield_move_held' );
+        \MightyShield\Includes\hold::start_moving();
+        $c::same( 'not started twice', false, as_next_scheduled_action( 'mshield_move_held' ) );
+
+        $tried = [];
+        foreach( $all as list( $kind, $o ) ) {
+            list( , , $paid, $moves, $to ) = $kinds[ $kind ];
+            $f = wc_get_order( $o->get_id() );
+            $c::same( $kind . ' status', $moves ? 'needs-review' : 'on-hold', $f->get_status() );
+            $c::same( $kind . ' notes added', $moves ? 1 : 0, count( wc_get_order_notes( [ 'order_id' => $o->get_id() ] ) ) - $notes[ $o->get_id() ] );
+            $c::same( $kind . ' paid date', $paid, (bool) $f->get_date_paid() );
+            if( $to === null || isset( $tried[ $kind ] ) ) continue;
+            $tried[ $kind ] = true;
+            $c::decide( $o, 'approve' );
+            $c::same( $kind . ' approved', $to, $c::status( $o ) );
         }
     },
 

@@ -61,6 +61,29 @@ class hold {
     private const NOT_PLACED = [ 'checkout-draft', 'auto-draft', 'draft', 'pending', 'failed', 'cancelled', 'refunded', 'trash' ];
 
     /**
+     * Action Scheduler hook, and the option that says how far it has got, for
+     * moving the orders an earlier version held On hold.
+     *
+     * @since   3.2.0
+     */
+    const MOVE_HOOK    = 'mshield_move_held';
+    private const MOVE = 'mshield_held_moved';
+
+    /**
+     * How many orders one job moves.
+     *
+     * @since   3.2.0
+     */
+    private const BATCH = 25;
+
+    /**
+     * Set while an order is being given a different status for the same hold.
+     *
+     * @since   3.2.0
+     */
+    private static $renaming = false;
+
+    /**
      * Orders WooCommerce is recording a payment on right now.
      *
      * @since   3.2.0
@@ -99,6 +122,11 @@ class hold {
         add_action( 'woocommerce_payment_complete', [ __CLASS__, 'payment_ends' ], PHP_INT_MAX );
 
         add_filter( 'woocommerce_order_has_status', [ __CLASS__, 'on_hold_to_stripe' ], 10, 3 );
+
+        // Orders held before there was a status for it.
+        add_action( 'init', [ __CLASS__, 'start_moving' ], 20 );
+        add_action( 'mshield_daily_cleanup', [ __CLASS__, 'keep_moving' ] );
+        add_action( self::MOVE_HOOK, [ __CLASS__, 'move_old' ] );
 
     }
 
@@ -205,7 +233,7 @@ class hold {
      */
     public static function before_save( $order ) {
 
-        if( ! $order instanceof \WC_Order || ! $order->get_id() ) return;
+        if( self::$renaming || ! $order instanceof \WC_Order || ! $order->get_id() ) return;
         if( ! array_key_exists( 'status', $order->get_changes() ) ) return;
 
         // Read again: $order has already forgotten what it is changing from.
@@ -539,6 +567,157 @@ class hold {
         }
 
         return $to;
+
+    }
+
+    /**
+     * Begin moving the orders an earlier version held On hold.
+     *
+     * @since   3.2.0
+     */
+    public static function start_moving() {
+
+        if( get_option( self::MOVE, false ) !== false || ! function_exists( 'as_schedule_single_action' ) ) return;
+
+        // Only one of two requests arriving together gets to add it.
+        if( add_option( self::MOVE, 'running', '', true ) ) self::keep_moving();
+
+    }
+
+    /**
+     * Make sure there is a job for the orders still to be moved. Once a day as
+     * well, for a job that died.
+     *
+     * @since   3.2.0
+     */
+    public static function keep_moving() {
+
+        if( get_option( self::MOVE ) !== 'running' || ! function_exists( 'as_schedule_single_action' ) ) return;
+
+        if( ! as_next_scheduled_action( self::MOVE_HOOK ) ) {
+            as_schedule_single_action( time(), self::MOVE_HOOK, [], 'mighty-shield' );
+        }
+
+    }
+
+    /**
+     * Move one batch, and ask for another if that was not all of them.
+     *
+     * An order that has moved no longer matches, so stopping anywhere and
+     * starting again moves nothing twice.
+     *
+     * @since   3.2.0
+     */
+    public static function move_old() {
+
+        $moved = 0;
+
+        foreach( self::marked_on_hold() as $id ) {
+
+            if( $moved >= self::BATCH ) {
+                as_schedule_single_action( time(), self::MOVE_HOOK, [], 'mighty-shield' );
+                return;
+            }
+
+            $order = wc_get_order( $id );
+            if( ! $order instanceof \WC_Order || ! self::is_old_hold( $order ) ) continue;
+
+            // Held before payment, so nobody has been asked for the money yet.
+            $order->update_meta_data( self::HEADED_FOR, response::is_detained( $order ) ? 'pending' : 'on-hold' );
+            $order->update_meta_data( self::WAS_IN, 'on-hold' );
+
+            if( self::rename( $order, self::STATUS, __( 'MightyShield: moved from On hold to Needs Review, which is where held orders are kept now. It is still waiting for a decision.', 'mighty-shield' ) ) ) $moved++;
+
+        }
+
+        update_option( self::MOVE, 'done', true );
+        delete_transient( 'mshield_ai_pending_count' );
+
+    }
+
+    /**
+     * On hold orders that carry a mark of MightyShield's.
+     *
+     * One question per query: see fraud_review::pending_ids() for what asking
+     * them together did.
+     *
+     * @since   3.2.0
+     *
+     * @return  int[]
+     */
+    private static function marked_on_hold() {
+
+        $ids = [];
+
+        foreach( [ [ '_mshield_detained', 'yes' ], [ '_mshield_hold', 'paid' ], [ '_mshield_hold', 'authorized' ] ] as list( $key, $value ) ) {
+            $ids = array_merge( $ids, (array) wc_get_orders( [
+                'status'     => 'on-hold',
+                'limit'      => -1,
+                'return'     => 'ids',
+                'meta_query' => [ [ 'key' => $key, 'value' => $value ] ], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- a background job, not a request
+            ] ) );
+        }
+
+        return array_unique( array_map( 'intval', $ids ) );
+
+    }
+
+    /**
+     * Whether an On hold order is one an earlier version was still holding.
+     *
+     * A verdict on its own is not a decision: until Approve or Block moved it,
+     * the order stayed in the queue with its money taken or reserved.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    private static function is_old_hold( $order ) {
+
+        if( $order->get_status() !== 'on-hold' || ! response::is_marked( $order ) ) return false;
+
+        // Approving a reserved payment took the money and left the mark, so
+        // this one was approved, and put On hold since for some other reason.
+        return ! ( (string) $order->get_meta( '_mshield_review' ) !== '' && $order->get_date_paid()
+            && (string) $order->get_meta( '_mshield_hold' ) === 'authorized' );
+
+    }
+
+    /**
+     * Give a held order a different status without anything hearing about it.
+     *
+     * The order was held before and is held after, so there is nobody to email
+     * and no stock to move. WooCommerce does all of that for a status change
+     * it knows about, and this is one it is not told of.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   string      $to
+     * @param   string      $note
+     * @return  bool        Whether it was saved.
+     */
+    private static function rename( $order, $to, $note ) {
+
+        self::$renaming = true;
+
+        // One order that cannot be saved must not strand the rest.
+        try {
+            $order->set_status( $to );
+            self::transition( $order, true );
+            $order->save();
+            $order->add_order_note( $note );
+        } catch( \Throwable $e ) {
+            wc_get_logger()->error( 'Order #' . $order->get_id() . ' could not be moved to ' . $to . ': ' . $e->getMessage(), [ 'source' => 'mighty-shield' ] );
+        } finally {
+            self::$renaming = false;
+        }
+
+        // WooCommerce logs a failed save rather than throwing it.
+        $saved = wc_get_order( $order->get_id() );
+
+        return $saved instanceof \WC_Order && $saved->get_status() === $to;
 
     }
 
