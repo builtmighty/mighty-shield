@@ -53,6 +53,18 @@ class ai_capture {
     ];
 
     /**
+     * The finished payments each gateway picks up again when the customer
+     * retries. Any other one would be paid for twice.
+     *
+     * @since   3.2.0
+     */
+    const PICKED_UP = [
+        'stripe_cc'            => [ 'requires_capture', 'succeeded', 'processing' ],
+        'stripe'               => [ 'requires_capture' ],
+        'woocommerce_payments' => [ 'requires_capture', 'succeeded' ],
+    ];
+
+    /**
      * Where Stripe's own plugin keeps the ID of an Adaptive Pricing payment.
      *
      * @since   3.2.0
@@ -296,13 +308,16 @@ class ai_capture {
      * could still be finished after the order was held. And one that was made
      * to charge cannot always be changed to reserve.
      *
+     * A finished one is never cancelled here, not even a reservation. The
+     * customer agreed to it, and only Block gives it back.
+     *
      * @since   3.2.0
      *
      * @param   \WC_Order   $order
-     * @param   bool        $keep_reserving     Leave one that will only reserve, for another try.
+     * @param   string      $reserving_with     The gateway about to reserve, when there is to be another try.
      * @return  bool    False when one of them may still take the money, or has.
      */
-    public static function close_unfinished( $order, $keep_reserving = false ) {
+    public static function close_unfinished( $order, $reserving_with = '' ) {
 
         $closed = true;
 
@@ -322,18 +337,13 @@ class ai_capture {
 
                 $open = \in_array( $status, [ 'requires_payment_method', 'requires_confirmation', 'requires_action' ], true );
 
-                if( $keep_reserving ) {
-                    if( $open && ( $payment->capture_method ?? '' ) === 'manual' ) continue;
-                    // The customer has answered their bank, and this is that
-                    // plugin coming back to put the payment on the order.
-                    if( ! $open && $gateway === 'stripe_cc' ) continue;
-                }
+                if( $open && $reserving_with !== '' && ( $payment->capture_method ?? '' ) === 'manual' ) continue;
 
-                // A reservation is given back as well: the customer pays again
-                // if the order is approved.
-                if( $open || ( ! $keep_reserving && $status === 'requires_capture' ) ) {
-                    if( self::status_of( self::ask_about( $gateway, $order, $id, true ) ) === 'canceled' ) continue;
-                }
+                // The customer has answered their bank, and the same gateway
+                // puts that payment on the order instead of making another.
+                if( $gateway === $reserving_with && \in_array( $status, self::PICKED_UP[ $gateway ], true ) ) continue;
+
+                if( $open && self::status_of( self::ask_about( $gateway, $order, $id, true ) ) === 'canceled' ) continue;
 
                 $why = 'it is ' . ( $status !== '' ? $status : 'not known' );
 

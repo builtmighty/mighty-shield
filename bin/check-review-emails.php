@@ -1890,6 +1890,11 @@ $checks = [
             public function mode( $o ) { return $this; }
             public function retrieve( $id ) { return $GLOBALS["mshield_check_pay"]->answer; }
             public function cancel( $id ) { $p = $GLOBALS["mshield_check_pay"]; if( $p->refuses ) return new WP_Error( "no", "no" ); $p->cancelled++; $p->answer = (object) [ "id" => $id, "status" => "canceled" ]; return $p->answer; } }' );
+        // WooPayments, whose payments say nothing about how they are captured.
+        if( ! class_exists( 'WCPay\Core\Server\Request\Get_Intention' ) ) eval( 'namespace WCPay\Core\Server\Request;
+            class Get_Intention { public static function create( $id ) { return new static(); } public function set_hook_args( $o ) {}
+                public function get_status() { return $GLOBALS["mshield_check_pay"]->answer->status; } public function send() { return $this; } }
+            class Cancel_Intention extends Get_Intention { public function send() { $p = $GLOBALS["mshield_check_pay"]; if( $p->refuses ) throw new \Exception( "no" ); $p->cancelled++; $p->answer = (object) [ "status" => "canceled" ]; return $this; } }' );
         $http = function( $pre, $args, $url ) {
             if( strpos( $url, 'api.stripe.com/v1/payment_intents/pi_check' ) === false && strpos( $url, 'api.stripe.com/v1/checkout/sessions/cs_check' ) === false ) return $pre;
             $p = $GLOBALS['mshield_check_pay'];
@@ -1902,12 +1907,12 @@ $checks = [
         };
         add_filter( 'pre_http_request', $http, 5, 3 );
         $last = null;
-        $try  = function( $meta, $status, $capture, $do, $refuses = false ) use ( $c, &$last ) {
+        $try  = function( $meta, $status, $capture, $do, $refuses = false, $method = '' ) use ( $c, &$last ) {
             $p = $GLOBALS['mshield_check_pay'];
             $p->cancelled = 0;
             $p->refuses   = $refuses;
             $p->answer    = (object) [ 'id' => 'pi_check', 'status' => $status, 'capture_method' => $capture ];
-            $o = $c::order( $meta === '_payment_intent_id' ? 'stripe_cc' : 'stripe' );
+            $o = $c::order( $method ?: [ '_payment_intent_id' => 'stripe_cc', '_intent_id' => 'woocommerce_payments' ][ $meta ] ?? 'stripe' );
             $o->update_meta_data( $meta, $meta === '_stripe_checkout_session_id' ? 'cs_check' : 'pi_check' );
             $o->save();
             $do( $o );
@@ -1933,8 +1938,26 @@ $checks = [
             $try( $meta, 'requires_action', 'automatic', $reserve, true );
             $c::same( "$meta, could not cancel, cannot be reserved", 'unavailable', wc_get_order( $last->get_id() )->get_meta( '_mshield_hold' ) );
         }
-        $c::same( 'already reserved, given back', 1, $try( '_payment_intent_id', 'requires_capture', 'manual', $hold ) );
-        $c::same( 'already reserved, money', 'Never charged', $money() );
+        // A finished reservation is the customer's own yes, and is left alone.
+        $late = function( $o ) {
+            $o->update_meta_data( '_mshield_hold', 'authorized' );
+            $o->save();
+            $end = function() { throw new \Exception( 'ended' ); };
+            add_filter( 'mshield_detained_redirect', $end );
+            try { response::dispatch( $o, \MightyShield\Includes\actions::HOLD_AUTHORIZED, 'Check.' ); } catch( \Exception $e ) { $GLOBALS['mshield_check_pay']->cancelled = 'ended the request'; }
+            remove_filter( 'mshield_detained_redirect', $end );
+        };
+        foreach( array_filter( [ '_payment_intent_id', class_exists( 'WC_Stripe_API' ) ? '_stripe_intent_id' : '', '_intent_id' ] ) as $meta ) {
+            $c::same( "$meta, reserved, then held before payment", 0, $try( $meta, 'requires_capture', 'manual', $hold ) );
+            $c::same( "$meta, reserved, then held before payment, money", 'Check with processor', $money() );
+            $c::same( "$meta, reserved, tried again", 0, $try( $meta, 'requires_capture', 'manual', $reserve ) );
+            $c::same( "$meta, reserved, tried again, goes on", 'authorized', $last->get_meta( '_mshield_hold' ) );
+            $c::same( "$meta, reserved, another method that reserves", 0, $try( $meta, 'requires_capture', 'manual', $reserve, false, 'square_credit_card' ) );
+            $c::same( "$meta, reserved, another method that reserves, stops", 'unavailable', $last->get_meta( '_mshield_hold' ) );
+            $c::same( "$meta, reserved, late check", 0, $try( $meta, 'requires_capture', 'manual', $late ) );
+            $c::same( "$meta, reserved, late check, order", 'pending', $c::status( $last ) );
+            $c::same( "$meta, waiting for the bank, late check", 0, $try( $meta, 'requires_action', 'manual', $late ) );
+        }
         foreach( [ 'requires_capture' => 'manual', 'succeeded' => 'automatic' ] as $status => $capture ) {
             $c::same( "back from the bank, $status", 0, $try( '_payment_intent_id', $status, $capture, $reserve ) );
             $c::same( "back from the bank, $status, goes on", 'authorized', $last->get_meta( '_mshield_hold' ) );

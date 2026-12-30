@@ -516,6 +516,19 @@ class response {
     }
 
     /**
+     * Whether a customer is placing an order right now, before any payment.
+     *
+     * @since   3.2.0
+     *
+     * @return  bool
+     */
+    private static function at_checkout() {
+
+        return doing_action( 'woocommerce_checkout_order_processed' ) || doing_action( 'woocommerce_store_api_checkout_order_processed' );
+
+    }
+
+    /**
      * Hold an order on the Store API (block checkout) without contacting the
      * processor.
      *
@@ -647,7 +660,7 @@ class response {
         $closed = ai_capture::close_unfinished( $order );
 
         if( ! $closed ) {
-            $note = __( 'MightyShield: held for review before payment. An earlier payment for this order may have gone through, and could not be cancelled. Check with your payment processor before you decide.', 'mighty-shield' );
+            $note = __( 'MightyShield: held for review before payment. An earlier payment for this order may have gone through, and was not cancelled. Check with your payment processor before you decide.', 'mighty-shield' );
         } elseif( $tried ) {
             $note = __( 'MightyShield: held for review before payment. This payment was stopped before it reached the payment processor, and nothing is left of any earlier one.', 'mighty-shield' );
         } else {
@@ -918,7 +931,7 @@ class response {
 
         // One that was made to charge must not be picked up again, or finished
         // in another tab. If it cannot be stopped, nor can this be reserved.
-        $applied = ai_capture::force_auth_only( $order ) && ( hold::is_placed( $order ) || ai_capture::close_unfinished( $order, true ) );
+        $applied = ai_capture::force_auth_only( $order ) && ( hold::is_placed( $order ) || ai_capture::close_unfinished( $order, (string) $order->get_payment_method() ) );
 
         $order->update_meta_data( '_mshield_hold', $applied ? 'authorized' : 'unavailable' );
         $order->update_meta_data( '_mshield_flagged', 'risk_hold' );
@@ -1316,8 +1329,10 @@ class response {
             case actions::HOLD_AUTHORIZED:
                 // Already reserved and held: nothing further to arrange. One
                 // still waiting to be paid is on a second card after the first
-                // was declined, and that one has to be reserved as well.
-                if( $order->get_meta( '_mshield_hold' ) === 'authorized' && hold::is_placed( $order ) ) break;
+                // was declined, and that one has to be reserved as well. Outside
+                // a checkout this is a late answer about a payment on its way:
+                // stopping it now would throw away the customer's reservation.
+                if( $order->get_meta( '_mshield_hold' ) === 'authorized' && ( hold::is_placed( $order ) || ! self::at_checkout() ) ) break;
                 if( self::hold_authorized( $order, $reason ) ) break;
 
                 // The processor could not reserve without charging. The note

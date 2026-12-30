@@ -449,7 +449,7 @@ class hold {
         $stop = self::cannot_reserve( $stored, (string) $gateway->id );
 
         // Either way, one that was made to charge must not be picked up again.
-        if( ! $stop ) $stop = ! ai_capture::close_unfinished( $stored, true ) && self::stops_payments();
+        if( ! $stop ) $stop = ! ai_capture::close_unfinished( $stored, (string) $gateway->id ) && self::stops_payments();
 
         if( $stop ) return [ 'result' => 'success', 'redirect' => response::detain_here( $order ) ];
 
