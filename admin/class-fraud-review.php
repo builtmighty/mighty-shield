@@ -198,33 +198,19 @@ class fraud_review {
         // nothing has written since AI review stopped being its own verdict —
         // so the queue only ever showed held and card-flagged orders, and
         // looked empty on a store that had neither.
-        $held = array_merge(
-            array_map( 'intval', (array) wc_get_orders( [ 'status' => hold::STATUS, 'limit' => -1, 'return' => 'ids' ] ) ),
+        $held = array_map( 'intval', (array) wc_get_orders( [ 'status' => hold::STATUS, 'limit' => -1, 'return' => 'ids' ] ) );
+
+        // A verdict is not a disposition, so an order that is still held stays
+        // whatever the reviewer clicked under "Your verdict". A Fraud verdict
+        // alone used to drop a held, paid order out of the queue and the badge
+        // with the money kept and nothing listing it any more.
+        $flagged = array_diff( array_unique( array_merge(
             self::by_meta( '_mshield_flagged' ),
             self::by_meta( '_mshield_card_flagged', 'yes' )
-        );
+        ) ), $held );
 
-        if( empty( $held ) ) return [];
-
-        // A verdict takes the order out of the queue. _mshield_review is what
-        // the panel writes; _mshield_ai_decision is its predecessor, kept here
-        // so orders decided under the old panel do not reappear after upgrading.
-        $decided = array_merge(
-            self::decided( '_mshield_review' ),
-            self::decided( '_mshield_ai_decision' )
-        );
-
-        // A verdict is not a disposition. An order that is still held, with
-        // the money taken or reserved, stays in the queue until Approve or Block moves it, whatever the reviewer
-        // clicked under "Your verdict". A Fraud verdict alone used to drop
-        // a held, paid order out of the queue and the badge with the money
-        // kept and nothing listing it any more.
-        $decided = array_values( array_filter( $decided, function( $id ) {
-            $order = wc_get_order( $id );
-            return ! ( $order && order_panel::needs_decision( $order ) );
-        } ) );
-
-        $ids = array_values( array_diff( array_unique( $held ), $decided ) );
+        // For the rest, a verdict takes the order out.
+        $ids = array_values( array_unique( array_merge( $held, array_diff( $flagged, self::decided( $flagged ) ) ) ) );
 
         rsort( $ids, SORT_NUMERIC );
 
@@ -258,7 +244,7 @@ class fraud_review {
     }
 
     /**
-     * Order IDs whose decision meta holds an actual decision.
+     * Which of these orders somebody has decided about.
      *
      * A key present but empty is not a decision — the old panel cleared it back
      * to '' when a gateway void failed and it had to leave the order on hold.
@@ -266,17 +252,24 @@ class fraud_review {
      *
      * @since   1.9.5
      *
-     * @param   string  $key
+     * @param   int[]   $ids
      * @return  int[]
      */
-    private static function decided( $key ) {
+    private static function decided( $ids ) {
+
+        if( empty( $ids ) ) return [];
+
+        // _mshield_review is what the panel writes; _mshield_ai_decision is its
+        // predecessor, kept here so orders decided under the old panel do not
+        // reappear after upgrading.
+        $marked = array_intersect( $ids, array_merge( self::by_meta( '_mshield_review' ), self::by_meta( '_mshield_ai_decision' ) ) );
 
         // "Not empty" is not something meta_key can ask: WordPress takes an
         // empty value to mean no value was given.
-        return array_values( array_filter( self::by_meta( $key ), function( $id ) use ( $key ) {
+        return array_filter( $marked, function( $id ) {
             $order = wc_get_order( $id );
-            return $order && (string) $order->get_meta( $key ) !== '';
-        } ) );
+            return $order && ( (string) $order->get_meta( '_mshield_review' ) !== '' || (string) $order->get_meta( '_mshield_ai_decision' ) !== '' );
+        } );
 
     }
 

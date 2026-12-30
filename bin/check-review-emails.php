@@ -1581,6 +1581,38 @@ $checks = [
         as_unschedule_all_actions( 'mshield_move_held' );
         $c::same( 'back', 'needs-review', $c::status( $o ) );
     },
+    'queue-loads-few-orders' => function() use ( $c ) {
+        $queue = '\\MightyShield\\Admin\\fraud_review';
+        $o = $c::order( 'bacs' );
+        $o->update_meta_data( '_mshield_flagged', 'risk_engine' );
+        $o->update_status( 'on-hold' );
+        $decided = $c::order( 'bacs' );
+        $decided->update_meta_data( '_mshield_flagged', 'risk_engine' );
+        $decided->update_meta_data( '_mshield_review', 'clean' );
+        $decided->update_status( 'on-hold' );
+        // Reviewed, never flagged: nothing to do with the queue.
+        $other = $c::order( 'bacs' );
+        $other->update_meta_data( '_mshield_review', 'clean' );
+        $other->update_status( 'on-hold' );
+        // Cleared again when a release failed, so still to be decided.
+        $cleared = $c::order( 'bacs' );
+        $cleared->update_meta_data( '_mshield_flagged', 'risk_engine' );
+        $cleared->update_meta_data( '_mshield_review', '' );
+        $cleared->update_status( 'on-hold' );
+        $held = $c::parcel();
+        $held->update_meta_data( '_mshield_review', 'fraud' );
+        $held->update_status( 'needs-review' );
+        $loads = [];
+        $watch = function( $class, $type, $id ) use ( &$loads ) { $loads[] = (int) $id; return $class; };
+        add_filter( 'woocommerce_order_class', $watch, 10, 3 );
+        $ids = $queue::pending_ids();
+        remove_filter( 'woocommerce_order_class', $watch, 10 );
+        foreach( [ 'flagged' => [ $o, true ], 'decided' => [ $decided, false ], 'cleared' => [ $cleared, true ], 'held' => [ $held, true ] ] as $kind => $k ) {
+            $c::same( $kind . ' in the queue', $k[1], in_array( $k[0]->get_id(), $ids, true ) );
+        }
+        $c::same( 'loads an order it need not', false, in_array( $other->get_id(), $loads, true ) || in_array( $held->get_id(), $loads, true ) );
+        $c::same( 'loads of a decided order', 1, count( array_keys( $loads, $decided->get_id(), true ) ) );
+    },
     'held-then-paid' => function() use ( $c ) {
         $o = $c::order( 'bacs' );
         $o->update_status( 'on-hold' );
