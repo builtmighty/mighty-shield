@@ -3,7 +3,7 @@
  * Plugin Name:       MightyShield
  * Plugin URI:        https://builtmighty.com
  * Description:       Scores every WooCommerce order against 57 fraud checks, optionally reviews it with an AI model, and then acts once — hold, challenge, refuse, or let through.
- * Version:           3.1.0
+ * Version:           3.2.0
  * Requires at least: 6.6
  * Requires PHP:      8.1
  * Requires Plugins:  woocommerce
@@ -48,7 +48,7 @@ if( ! defined( 'WPINC' ) ) { die; }
  *
  * @since   1.0.0
  */
-define( 'MSHIELD_VERSION', '3.1.0' );
+define( 'MSHIELD_VERSION', '3.2.0' );
 define( 'MSHIELD_NAME', 'mighty-shield' );
 define( 'MSHIELD_PATH', trailingslashit( plugin_dir_path( __FILE__ ) ) );
 define( 'MSHIELD_URI', trailingslashit( plugin_dir_url( __FILE__ ) ) );
