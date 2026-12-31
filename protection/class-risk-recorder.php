@@ -626,8 +626,9 @@ class risk_recorder {
         if( $enforcing && ! $exempt && hold::cannot_reserve( $order, (string) $order->get_payment_method() ) ) $resolved = actions::HOLD_UNPAID;
 
         // The same when this method can reserve: a better rating does not turn
-        // "reserve only" into a full charge.
-        if( $enforcing && ! $exempt && $resolved === actions::HOLD_PAID && ai_capture::to_reserve( $order ) ) $resolved = actions::HOLD_AUTHORIZED;
+        // "reserve only" into a full charge. Reserving again is also what closes
+        // a bank prompt the first try left open.
+        if( $enforcing && ! $exempt && $resolved !== actions::HOLD_UNPAID && ai_capture::to_reserve( $order ) ) $resolved = actions::HOLD_AUTHORIZED;
 
         // A second attempt on the same order -- WooCommerce reuses a pending
         // order when the shopper retries -- would replace the first attempt's

@@ -142,6 +142,7 @@ class hold {
         // Before anything else looks at another try, or pays for it.
         add_action( 'woocommerce_checkout_order_processed', [ __CLASS__, 'another_try' ], 1, 3 );
         add_action( 'woocommerce_store_api_checkout_order_processed', [ __CLASS__, 'another_try' ], 1 );
+        add_action( 'woocommerce_checkout_order_processed', [ __CLASS__, 'pay_classic' ], PHP_INT_MAX );
 
         // Every way a customer can pay for an order that already exists.
         add_action( 'woocommerce_before_pay_action', [ __CLASS__, 'pay_form' ] );
@@ -373,6 +374,55 @@ class hold {
     }
 
     /**
+     * Deal with what earlier tries left behind, before a customer pays again.
+     *
+     * @since   3.2.0
+     *
+     * @param   mixed       $order
+     * @param   string      $gateway
+     * @param   array|null  $sent       See ai_capture::force_auth_only().
+     * @return  bool    Whether the order has to be held before payment instead.
+     */
+    private static function must_stop( $order, $gateway, $sent = null ) {
+
+        // Read again: the gateway may have loaded its copy before the rating.
+        $order = $order instanceof \WC_Order ? wc_get_order( $order->get_id() ) : null;
+
+        if( ! $order instanceof \WC_Order || self::is_placed( $order ) ) return false;
+
+        if( ! ai_capture::to_reserve( $order ) ) {
+            self::before_charge( $order, $gateway, $sent );
+            return false;
+        }
+
+        // One that was made to charge must not be picked up again, or finished
+        // in another tab.
+        return ! ( ai_capture::force_auth_only( $order, $gateway, $sent ) && ai_capture::close_unfinished( $order, $gateway ) ) && self::stops_payments();
+
+    }
+
+    /**
+     * Deal with what earlier tries left behind, before an order is charged.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   string      $gateway
+     * @param   array|null  $sent       See ai_capture::force_auth_only().
+     */
+    public static function before_charge( $order, $gateway, $sent = null ) {
+
+        ai_capture::release_leftovers( $order, $gateway, $sent );
+
+        // A bank prompt from an earlier try could still be answered, and the
+        // customer would pay twice.
+        if( (string) $order->get_meta( '_mshield_hold' ) === 'paid' && response::is_due( $order ) ) {
+            ai_capture::close_before_charge( $order, $gateway, $sent );
+        }
+
+    }
+
+    /**
      * Whether MightyShield is to act on orders at all.
      *
      * @since   3.2.0
@@ -397,6 +447,26 @@ class hold {
     public static function another_try( $id, $posted = [], $order = null ) {
 
         ai_capture::remember( $order ?? $id );
+
+    }
+
+    /**
+     * The classic checkout is about to pay for an order, and it has been rated.
+     *
+     * The other ways to pay have a hook of their own as the payment starts.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $id
+     */
+    public static function pay_classic( $id ) {
+
+        $order = wc_get_order( $id );
+
+        // Held, or reserved: the rating has seen to those.
+        if( ! $order instanceof \WC_Order || self::is_placed( $order ) || ai_capture::to_reserve( $order ) ) return;
+
+        self::before_charge( $order, (string) $order->get_payment_method() );
 
     }
 
@@ -426,7 +496,7 @@ class hold {
 
         if( ! $method || $method->enabled !== 'yes' ) return;
 
-        if( self::cannot_reserve( $order, $gateway ) ) response::detain_classic( $order );
+        if( self::must_stop( $order, $gateway ) ) response::detain_classic( $order );
 
     }
 
@@ -442,7 +512,7 @@ class hold {
 
         ai_capture::remember( $context->order );
 
-        if( ! self::cannot_reserve( $context->order, (string) $context->payment_method, (array) $context->payment_data ) ) return;
+        if( ! self::must_stop( $context->order, (string) $context->payment_method, (array) $context->payment_data ) ) return;
 
         remove_all_actions( 'woocommerce_rest_checkout_process_payment_with_context' );
         response::store_api_payment_result( $context, $result );
@@ -466,21 +536,19 @@ class hold {
 
         ai_capture::remember( $order );
 
-        $stored = wc_get_order( $order->get_id() );
-        if( ! $stored instanceof \WC_Order || ! ai_capture::to_reserve( $stored ) ) return $result;
-
         // Staff taking the payment for a customer. Reserved or held, it would
         // read to them as paid.
-        if( self::stops_payments() && current_user_can( 'edit_shop_orders' ) && (int) $stored->get_customer_id() !== get_current_user_id() ) {
+        $stored = wc_get_order( $order->get_id() );
+        if( $stored instanceof \WC_Order && ai_capture::to_reserve( $stored )
+            && self::stops_payments() && current_user_can( 'edit_shop_orders' ) && (int) $stored->get_customer_id() !== get_current_user_id() ) {
             return new \WP_Error( 'mshield_needs_decision', __( 'MightyShield is waiting for a decision on this order, so no payment was taken. Mark the order as clean first, then take the payment.', 'mighty-shield' ) );
         }
 
-        $stop = self::cannot_reserve( $stored, (string) $gateway->id );
+        // Its other gateways can pay through the session of the universal one.
+        $id   = (string) $gateway->id;
+        $sent = ! empty( $gateway->has_parent_gateway ) ? [ 'wc_stripe_checkout_session_id' => (string) $order->get_meta( ai_capture::SESSION ) ] : null;
 
-        // Either way, one that was made to charge must not be picked up again.
-        if( ! $stop ) $stop = ! ai_capture::close_unfinished( $stored, (string) $gateway->id ) && self::stops_payments();
-
-        if( $stop ) return [ 'result' => 'success', 'redirect' => response::detain_here( $order ) ];
+        if( self::must_stop( $order, $id, $sent ) ) return [ 'result' => 'success', 'redirect' => response::detain_here( $order ) ];
 
         return $result;
 
@@ -936,6 +1004,7 @@ class hold {
             // Nobody has paid, so whatever else marked it said nothing about
             // the card. hold_paid() asks for a new decision when that comes.
             $order->delete_meta_data( '_mshield_hold' );
+            ai_capture::note_leftovers( $order );
         } elseif( $detained || (string) $order->get_meta( '_mshield_hold' ) !== '' ) {
             $order->update_meta_data( '_mshield_hold', 'released' );
         }

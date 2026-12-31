@@ -35,6 +35,7 @@ class mshield_email_check {
     public static $things   = [];
     public static $options  = [];
     public static $failures = [];
+    public static $skipped  = '';
     public static $ai_trust = 90;
 
     private static $last_id = '';
@@ -299,6 +300,11 @@ class mshield_email_check {
         return '';
     }
 
+    /** Say that a check could not be made on this site, instead of passing it. */
+    public static function skip( $why ) {
+        self::$skipped = $why;
+    }
+
     public static function status( $order ) {
         return wc_get_order( $order->get_id() )->get_status();
     }
@@ -476,7 +482,7 @@ $checks = [
 
     // Stripe's plugin gives no answer to a release, so Stripe is asked.
     'deny-asks-stripe' => function() use ( $c ) {
-        if( ! class_exists( 'WC_Stripe_API' ) ) return;
+        if( ! class_exists( 'WC_Stripe_API' ) ) return $c::skip( 'needs the official Stripe plugin' );
         foreach( [ 'canceled' => 'cancelled', 'requires_capture' => 'needs-review', '' => 'needs-review' ] as $says => $status ) {
             $o = $c::order( 'stripe' );
             $o->update_meta_data( '_mshield_hold', 'authorized' );
@@ -1403,7 +1409,7 @@ $checks = [
     },
     // The real thing. Does nothing where Subscriptions is not running.
     'subscriptions' => function() use ( $c ) {
-        if( ! function_exists( 'wcs_create_subscription' ) ) return;
+        if( ! function_exists( 'wcs_create_subscription' ) ) return $c::skip( 'needs WooCommerce Subscriptions' );
         foreach( [ 'paid', 'authorized' ] as $hold ) {
             $o   = $c::parcel();
             $sub = wcs_create_subscription( [ 'order_id' => $o->get_id(), 'billing_period' => 'month', 'billing_interval' => 1, 'customer_id' => 1 ] );
@@ -1790,7 +1796,7 @@ $checks = [
     // Reserved and declined on the first try, stopped before payment on the second.
     'declined-then-stopped' => function() use ( $c ) {
         // Stripe has to be there to say that the card was declined.
-        if( ! class_exists( 'WC_Stripe_API' ) ) return;
+        if( ! class_exists( 'WC_Stripe_API' ) ) return $c::skip( 'needs the official Stripe plugin' );
         $http = function( $pre, $args, $url ) {
             if( strpos( $url, 'payment_intents/pi_check' ) === false ) return $pre;
             $status = substr( $url, -7 ) === '/cancel' ? 'canceled' : 'requires_payment_method';
@@ -1877,7 +1883,7 @@ $checks = [
     'open-prompt-is-closed' => function() use ( $c ) {
         // Whichever Stripe plugin is missing here is stood in for. The one that
         // is here is answered over HTTP.
-        if( class_exists( 'WC_Stripe_Gateway' ) ) return;
+        if( class_exists( 'WC_Stripe_Gateway' ) ) return $c::skip( 'needs Payment Plugins for Stripe switched off' );
         // Its plugin is switched off, so nobody can say how the payment ended.
         $o = $c::order( 'stripe_cc' );
         $o->update_meta_data( '_payment_intent_id', 'pi_check' );
@@ -1892,8 +1898,9 @@ $checks = [
             $c::same( 'plugin switched off, checkout session, money', 'Check with processor', order_panel::money_short( wc_get_order( $o->get_id() ) ) );
         }
         $GLOBALS['mshield_check_pay'] = (object) [ 'answer' => null, 'cancelled' => 0, 'refuses' => false, 'done' => [] ];
-        eval( 'class WC_Stripe_Gateway { public $paymentIntents;
-            public static function load() { $me = new self(); $me->paymentIntents = $me; return $me; }
+        eval( 'class WC_Stripe_Gateway { public $paymentIntents, $charges;
+            public static function load() { $me = new self(); $me->paymentIntents = $me; $me->charges = $me; return $me; }
+            public function update( $id, $args ) { $GLOBALS["mshield_check_pay"]->marked = [ $id, $args["metadata"]["cancellation_via"] ?? "" ]; return (object) []; }
             public function mode( $o ) { return $this; }
             public function retrieve( $id ) { $p = $GLOBALS["mshield_check_pay"]; return $p->done[ $id ] ?? $p->answer; }
             public function cancel( $id ) { $p = $GLOBALS["mshield_check_pay"]; if( $p->refuses ) return new WP_Error( "no", "no" ); $p->cancelled++; return $p->done[ $id ] = (object) [ "id" => $id, "status" => "canceled" ]; } }' );
@@ -1940,8 +1947,9 @@ $checks = [
             foreach( [ 'requires_action', 'requires_payment_method', 'requires_confirmation' ] as $status ) {
                 $c::same( "$meta, to be reserved, would charge, $status", 1, $try( $meta, $status, 'automatic', $reserve ) );
                 // Left open, it could be finished next to the new one. Only one
-                // that waits to be confirmed is picked up again.
-                $c::same( "$meta, to be reserved, reserves, $status", $status === 'requires_confirmation' ? 0 : 1, $try( $meta, $status, 'manual', $reserve ) );
+                // that waits to be confirmed is picked up again, and only by
+                // Payment Plugins for Stripe.
+                $c::same( "$meta, to be reserved, reserves, $status", $status === 'requires_confirmation' && $meta === '_payment_intent_id' ? 0 : 1, $try( $meta, $status, 'manual', $reserve ) );
                 $c::same( "$meta, held before payment, $status", 1, $try( $meta, $status, 'manual', $hold ) );
                 $c::same( "$meta, money, $status", 'Never charged', $money() );
                 $c::same( "$meta, says it never got there, $status", false, stripos( order_panel::money_state( wc_get_order( $last->get_id() ) ), 'never reached' ) !== false );
@@ -1954,6 +1962,192 @@ $checks = [
             $try( $meta, 'requires_action', 'automatic', $reserve, true );
             $c::same( "$meta, could not cancel, cannot be reserved", 'unavailable', wc_get_order( $last->get_id() )->get_meta( '_mshield_hold' ) );
         }
+        foreach( [ 'reserve' => $reserve, 'hold' => $hold ] as $name => $do ) {
+            $c::same( "_intent_id, open, $name", 1, $try( '_intent_id', 'requires_action', 'manual', $do ) );
+        }
+        // Paid again from the pay page, where nothing is rated.
+        $page = function( $route, $method ) use ( $c ) {
+            return function( $o ) use ( $c, $route, $method ) {
+                $end = function() { throw new \Exception( 'ended' ); };
+                add_filter( 'mshield_detained_redirect', $end );
+                try {
+                    if( $route === 'form' ) {
+                        $_POST['payment_method'] = $method;
+                        \MightyShield\Includes\hold::pay_form( $o );
+                    } elseif( $route === 'block' ) {
+                        // Leaves the gateways out: they want WooCommerce's own context.
+                        $result  = new class { public function set_redirect_url( $u ) {} public function set_status( $s ) {} };
+                        \MightyShield\Includes\hold::pay_block( (object) [ 'order' => $o, 'payment_method' => $method, 'payment_data' => [] ], $result );
+                    } else {
+                        \MightyShield\Includes\hold::pay_stripe_cc( null, $o, (object) [ 'id' => $method ] );
+                    }
+                } catch( \Exception $e ) { if( $e->getMessage() !== 'ended' ) throw $e; }
+                remove_filter( 'mshield_detained_redirect', $end );
+                unset( $_POST['payment_method'] );
+            };
+        };
+        $marked = function( $hold, $do ) {
+            return function( $o ) use ( $hold, $do ) {
+                $o->update_meta_data( '_mshield_hold', $hold );
+                $o->save();
+                $do( $o );
+            };
+        };
+        $routes = [ [ 'route', 'stripe_cc', '_payment_intent_id' ] ];
+        if( class_exists( 'WC_Stripe_API' ) ) array_push( $routes, [ 'form', 'stripe', '_stripe_intent_id' ], [ 'block', 'stripe', '_stripe_intent_id' ] );
+        foreach( $routes as [ $route, $method, $meta ] ) {
+            foreach( [ 'authorized', 'paid' ] as $as ) {
+                $c::same( "pay page, $route, $as, prompt closed", 1, $try( $meta, 'requires_action', 'automatic', $marked( $as, $page( $route, $method ) ) ) );
+                $c::same( "pay page, $route, $as, goes on", 'pending', $c::status( $last ) );
+                $try( $meta, 'requires_action', 'automatic', $marked( $as, $page( $route, $method ) ), true );
+                $c::same( "pay page, $route, $as, cannot be closed", $as === 'paid' ? 'pending' : 'needs-review', $c::status( $last ) );
+                $c::same( "pay page, $route, $as, finished by the customer", 0, $try( $meta, 'requires_capture', 'manual', $marked( $as, $page( $route, $method ) ) ) );
+            }
+        }
+        // Tried again at checkout, and rated better or to be charged first.
+        $checkout = function( $o ) {
+            $o->update_meta_data( '_mshield_hold', $GLOBALS['mshield_check_pay']->was );
+            $o->save();
+            do_action( 'woocommerce_checkout_order_processed', $o->get_id(), [], $o );
+        };
+        foreach( array_filter( [ '_payment_intent_id', class_exists( 'WC_Stripe_API' ) ? '_stripe_intent_id' : '' ] ) as $meta ) {
+            foreach( [ [ 'authorized', 'none', 'authorized' ], [ 'authorized', 'flag', 'authorized' ], [ 'authorized', 'verify_3ds', 'authorized' ], [ 'authorized', 'hold_paid', 'authorized' ], [ '', 'hold_paid', 'paid' ], [ 'paid', 'none', 'paid' ], [ 'paid', 'flag', 'paid' ] ] as [ $was, $level, $is ] ) {
+                foreach( [ 'trusted', 'low', 'elevated', 'high', 'rejected' ] as $l ) $c::options( [ "mshield_level_{$l}_action" => $level ] );
+                $GLOBALS['mshield_check_pay']->was = $was;
+                $c::same( "$meta, checkout, '$was' then $level, prompt closed", 1, $try( $meta, 'requires_action', 'automatic', $checkout ) );
+                $c::same( "$meta, checkout, '$was' then $level, hold", $is, wc_get_order( $last->get_id() )->get_meta( '_mshield_hold' ) );
+            }
+            // It cannot be stopped, and the order is charged all the same.
+            $try( $meta, 'requires_action', 'automatic', $checkout, true );
+            $notes = implode( ' ', wp_list_pluck( wc_get_order_notes( [ 'order_id' => $last->get_id() ] ), 'content' ) );
+            $c::same( "$meta, checkout, not closed, staff are told", 1, substr_count( $notes, 'paid twice' ) );
+        }
+        // Reserved, held before payment, approved, and paid from the link.
+        foreach( array_filter( [ '_payment_intent_id' => 'route', '_stripe_intent_id' => class_exists( 'WC_Stripe_API' ) ? 'form' : '', '_intent_id' => 'block' ] ) as $meta => $route ) {
+            foreach( [ false, true ] as $refuses ) {
+                $method = [ '_payment_intent_id' => 'stripe_cc', '_stripe_intent_id' => 'stripe', '_intent_id' => 'woocommerce_payments' ][ $meta ];
+                $link   = function( $o ) use ( $c, $hold, $page, $route, $method ) {
+                    $GLOBALS['mshield_check_pay']->answer->latest_charge = 'ch_check';
+                    $hold( $o );
+                    $c::decide( $o, 'approve' );
+                    $page( $route, $method )( wc_get_order( $o->get_id() ) );
+                };
+                $GLOBALS['mshield_check_pay']->marked = null;
+                $c::same( "$meta, paid from the link, given back, refused: " . (int) $refuses, $refuses ? 0 : 1, $try( $meta, 'requires_capture', 'manual', $link, $refuses ) );
+                $f     = wc_get_order( $last->get_id() );
+                $notes = implode( ' ', wp_list_pluck( wc_get_order_notes( [ 'order_id' => $last->get_id() ] ), 'content' ) );
+                $c::same( "$meta, paid from the link, goes on", 'pending', $f->get_status() );
+                $c::same( "$meta, paid from the link, staff are told", $refuses, strpos( $notes, 'paying for this order again' ) !== false );
+                $c::same( "$meta, paid from the link, unsettled", $refuses ? 'yes' : '', (string) $f->get_meta( '_mshield_unsettled' ) );
+                // The official plugin would cancel the order it finds by this.
+                if( $meta === '_stripe_intent_id' ) $c::same( 'still on the order', $refuses ? 'pi_check' : '', (string) $f->get_meta( $meta ) );
+                if( $meta === '_payment_intent_id' ) $c::same( 'marked as its own', [ 'ch_check', 'woocommerce_admin' ], $GLOBALS['mshield_check_pay']->marked );
+                if( $refuses ) continue;
+                // This payment's own reservation, on a store that always reserves.
+                $p = $GLOBALS['mshield_check_pay'];
+                $p->cancelled = 0;
+                $p->done      = [];
+                $f->update_meta_data( $meta, 'pi_check_own' );
+                $f->save();
+                $page( $route, $method )( wc_get_order( $f->get_id() ) );
+                $c::same( "$meta, its own reservation", 0, $p->cancelled );
+            }
+        }
+        $listed = function( $o ) {
+            $list = [];
+            foreach( wc_get_order( $o->get_id() )->get_meta( '_mshield_payments', false ) as $row ) $list = $row->value + $list;
+            ksort( $list );
+            return $list;
+        };
+        $warned = function() use ( &$last ) {
+            return substr_count( implode( ' ', wp_list_pluck( wc_get_order_notes( [ 'order_id' => $last->get_id() ] ), 'content' ) ), 'paid twice' );
+        };
+        // Another request starts a payment while this one has an old copy.
+        foreach( [ 'wc_stripe_payment_intent_args' => '_payment_intent_id', 'wc_stripe_generate_create_intent_request' => '_stripe_intent_id', 'wc_stripe_checkout_session_order_params' => '_stripe_checkout_session_id' ] as $filter => $meta ) {
+            $old = $c::order( 'cod' );
+            $new = wc_get_order( $old->get_id() );
+            $new->update_meta_data( $meta, 'pi_other_request' );
+            $new->save();
+            apply_filters( $filter, [], $old, null );
+            $c::same( "$filter, remembers", true, isset( $listed( $old )['pi_other_request'] ) );
+        }
+        // Two at the same moment: made, and not on the order yet.
+        $old = $c::order( 'cod' );
+        foreach( [ 'pi_one', 'pi_two' ] as $id ) apply_filters( 'wc_stripe_payment_intent_confirmation_args', [], (object) [ 'id' => $id ], $old );
+        $c::same( 'made at the same moment', [ 'pi_one' => 'stripe_cc', 'pi_two' => 'stripe_cc' ], $listed( $old ) );
+        // Both saved theirs on the order, in a row each.
+        $old = $c::order( 'cod' );
+        foreach( [ 'pi_one', 'pi_two' ] as $id ) $old->add_meta_data( '_payment_intent_id', $id );
+        $old->save();
+        \MightyShield\Includes\ai_capture::remember( $old );
+        $c::same( 'a row each', [ 'pi_one' => 'stripe_cc', 'pi_two' => 'stripe_cc' ], $listed( $old ) );
+        // The session being paid through is this payment, not a leftover.
+        $sessions = [ [ 'stripe_upm', 'route', false, 0 ], [ 'stripe_cc', 'route', true, 0 ], [ 'stripe_cc', 'route', false, 1 ] ];
+        if( class_exists( 'WC_Stripe_API' ) ) array_push( $sessions, [ 'stripe', 'form', true, 0 ], [ 'stripe', 'form', false, 1 ], [ 'stripe', 'checkout', true, 0 ], [ 'stripe', 'checkout', false, 1 ] );
+        foreach( $sessions as [ $method, $route, $through, $closed ] ) {
+            $pays = function( $o ) use ( $page, $checkout, $method, $route, $through ) {
+                $GLOBALS['mshield_check_pay']->was = 'paid';
+                if( $through ) $_POST['wc_stripe_checkout_session_id'] = 'cs_check';
+                if( $route === 'checkout' ) $checkout( $o );
+                elseif( $route === 'route' && $through ) \MightyShield\Includes\hold::pay_stripe_cc( null, $o, (object) [ 'id' => $method, 'has_parent_gateway' => true ] );
+                else $page( $route, $method )( $o );
+                unset( $_POST['wc_stripe_checkout_session_id'] );
+            };
+            $c::same( "session, $method, $route, paid through: " . (int) $through, $closed, $try( '_stripe_checkout_session_id', 'open', '', $marked( 'paid', $pays ), false, $method ) );
+        }
+        // Back from iDEAL: the payment on the order is the one being recorded.
+        $try( '_payment_intent_id', 'succeeded', 'automatic', $marked( 'paid', $page( 'route', 'stripe_ideal' ) ), false, 'stripe_ideal' );
+        $c::same( 'back from iDEAL, no warning', 0, $warned() );
+        // Back from paying through a session, by a gateway that says nothing of it.
+        foreach( [ 'pi_check' => 0, 'pi_check_other' => 1 ] as $paid => $told ) {
+            $back = function( $o ) use ( $page, $paid ) {
+                $GLOBALS['mshield_check_pay']->answer->payment_intent = $paid;
+                $GLOBALS['mshield_check_pay']->done['pi_check'] = (object) [ 'id' => 'pi_check', 'status' => 'succeeded' ];
+                $o->update_meta_data( '_payment_intent_id', 'pi_check' );
+                $o->save();
+                $page( 'route', 'stripe_cc' )( $o );
+            };
+            $try( '_stripe_checkout_session_id', 'complete', '', $marked( 'paid', $back ), false, 'stripe_cc' );
+            $c::same( "back from a session that made $paid, warned", $told, $warned() );
+        }
+        // BLIK is tried again with the same payment and a new code. A card is not.
+        if( class_exists( 'WC_Stripe_API' ) ) {
+            foreach( [ [ 'stripe_blik', 'pi_check', 0 ], [ 'stripe_blik', '', 1 ], [ 'stripe', 'pi_check', 1 ] ] as [ $method, $made, $closed ] ) {
+                $pays = function( $o ) use ( $checkout, $made ) {
+                    $GLOBALS['mshield_check_pay']->was = 'paid';
+                    $_POST['wc_payment_intent_id'] = $made;
+                    $checkout( $o );
+                    unset( $_POST['wc_payment_intent_id'] );
+                };
+                $c::same( "$method again, made in advance: '$made'", $closed, $try( '_stripe_intent_id', 'requires_payment_method', 'automatic', $pays, false, $method ) );
+            }
+            // The session is in the form still, and a saved card is what pays.
+            $saved = function( $o ) use ( $checkout ) {
+                $GLOBALS['mshield_check_pay']->was = 'paid';
+                $_POST += [ 'wc_stripe_checkout_session_id' => 'cs_check', 'wc-stripe-payment-token' => '12' ];
+                $checkout( $o );
+                unset( $_POST['wc_stripe_checkout_session_id'], $_POST['wc-stripe-payment-token'] );
+            };
+            $c::same( 'saved card, session closed', 1, $try( '_stripe_checkout_session_id', 'open', '', $saved ) );
+        }
+        // Approved, then rated again as one to charge and hold.
+        $again = function( $o ) use ( $c, $hold, $page ) {
+            $GLOBALS['mshield_check_pay']->answer->latest_charge = 'ch_check';
+            $hold( $o );
+            $c::decide( $o, 'approve' );
+            $f = wc_get_order( $o->get_id() );
+            $f->update_meta_data( '_mshield_review', '' );
+            $f->update_meta_data( '_mshield_hold', 'paid' );
+            $f->save();
+            $page( 'route', 'stripe_cc' )( wc_get_order( $o->get_id() ) );
+        };
+        $c::same( 'approved and rated again, given back', 1, $try( '_payment_intent_id', 'requires_capture', 'manual', $again ) );
+        // Saved as the order was being held, too late to be cancelled.
+        $c::same( 'before the late one', 'Never charged', ( function() use ( $try, $hold, $money ) { $try( '_payment_intent_id', 'requires_action', 'automatic', $hold ); return $money(); } )() );
+        $f = wc_get_order( $last->get_id() );
+        $f->update_meta_data( '_payment_intent_id', 'pi_late' );
+        $f->save();
+        $c::same( 'a late one, money', 'Check with processor', $money() );
         // A finished reservation is the customer's own yes, and is left alone.
         $late = function( $o ) {
             $o->update_meta_data( '_mshield_hold', 'authorized' );
@@ -1981,6 +2175,22 @@ $checks = [
         if( class_exists( 'WC_Stripe_API' ) ) {
             $c::same( 'checkout session', 1, $try( '_stripe_checkout_session_id', 'open', '', $hold ) );
             $c::same( 'checkout session, says it never got there', false, stripos( order_panel::money_state( wc_get_order( $last->get_id() ) ), 'never reached' ) !== false );
+        }
+        $copied = function( $o ) use ( $hold ) {
+            $GLOBALS['mshield_check_pay']->answer->metadata = (object) [ 'order_id' => '1' ];
+            $hold( $o );
+        };
+        $c::same( "another order's checkout session", 0, $try( '_stripe_checkout_session_id', 'open', '', $copied ) );
+        $c::same( "another order's checkout session, money", 'Never charged', $money() );
+        // The official plugin says whose it is in a place of its own.
+        if( class_exists( 'WC_Stripe_Checkout_Session_Context' ) ) {
+            $key = new ReflectionMethod( 'WC_Stripe_Checkout_Session_Context', 'get_context_cache_key' );
+            $key->setAccessible( true );
+            foreach( [ 1 => 0, 0 => 1 ] as $for => $closed ) {
+                WC_Stripe_Database_Cache::set( $key->invoke( null, 'cs_check' ), [ 'order_id' => $for ] );
+                $c::same( "checkout session, official plugin says order $for", $closed, $try( '_stripe_checkout_session_id', 'open', '', $hold ) );
+            }
+            WC_Stripe_Database_Cache::delete( $key->invoke( null, 'cs_check' ) );
         }
         if( ! class_exists( 'WC_Stripe_API' ) ) {
             $c::same( 'checkout session, its own client', 1, $try( '_stripe_checkout_session_id', 'open', '', $hold ) );
@@ -2062,7 +2272,7 @@ $checks = [
     'session-cannot-reserve' => function() use ( $c ) {
         $o = $c::order( 'stripe' );
         // Payment Plugins for Stripe answers for the other plugin's orders.
-        if( $o->get_payment_method() !== 'stripe' ) return;
+        if( $o->get_payment_method() !== 'stripe' ) return $c::skip( 'needs Payment Plugins for Stripe switched off' );
         $c::same( 'card', true, \MightyShield\Includes\ai_capture::force_auth_only( $o ) );
         $_POST['wc_stripe_checkout_session_id'] = 'cs_check';
         $c::same( 'checkout session', false, \MightyShield\Includes\ai_capture::force_auth_only( $o ) );
@@ -2074,6 +2284,10 @@ $checks = [
         $sent = [ 'payment_method' => 'x', 'wc-stripe-payment-token' => '1', 'wc_stripe_checkout_session_id' => 'cs_check' ];
         $c::same( 'crafted block checkout', false, \MightyShield\Includes\ai_capture::force_auth_only( $o, 'stripe', $sent ) );
         unset( $_POST['wc_stripe_checkout_session_id'], $_POST['wc-stripe-payment-token'] );
+        // What the real block checkout sends for a card, then two crafted ones.
+        foreach( [ [ 'stripe', '', true ], [ 'stripe', 'pi_check', false ], [ 'stripe_blik', '', false ] ] as [ $method, $made, $can ] ) {
+            $c::same( "sent $method, made in advance: '$made'", $can, \MightyShield\Includes\ai_capture::force_auth_only( $o, 'stripe', [ 'payment_method' => $method, 'wc_payment_intent_id' => $made ] ) );
+        }
     },
     'own-capture-rule-loses' => function() use ( $c ) {
         $o = $c::order( 'stripe' );
@@ -2324,11 +2538,17 @@ try {
 
         $c::reset();
         $c::$failures = [];
+        $c::$skipped  = '';
 
         try {
             $check();
         } catch( \Throwable $e ) {
             $c::$failures[] = get_class( $e ) . ': ' . $e->getMessage() . ' at ' . basename( $e->getFile() ) . ':' . $e->getLine();
+        }
+
+        if( empty( $c::$failures ) && $c::$skipped !== '' ) {
+            WP_CLI::log( 'SKIP  ' . $name . ': ' . $c::$skipped );
+            continue;
         }
 
         if( empty( $c::$failures ) ) {

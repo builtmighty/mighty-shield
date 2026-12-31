@@ -71,7 +71,7 @@ class order_panel {
         }
 
         if( self::is_unsure( $order ) ) {
-            return __( 'Block this order? It is cancelled and the address is blocked. Check with your payment processor whether the customer was charged; nothing is refunded for you.', 'mighty-shield' );
+            return __( 'Block this order? It is cancelled and the address is blocked. Check with your payment processor whether a payment was taken or reserved; nothing is refunded or released for you.', 'mighty-shield' );
         }
 
         if( ! self::has_money( $order ) ) {
@@ -921,7 +921,7 @@ class order_panel {
                     ? __( 'Check with your payment processor first. If an earlier payment went through, do not send the customer back to pay.', 'mighty-shield' )
                     : __( 'Check with your payment processor first, in case an earlier payment went through.', 'mighty-shield' );
 
-                return $first . ' ' . $approve . ' ' . __( 'Block cancels the order and blocks the IP. Check with your payment processor whether there is anything to refund.', 'mighty-shield' );
+                return $first . ' ' . $approve . ' ' . __( 'Block cancels the order and blocks the IP. Check with your payment processor whether there is anything to refund or release.', 'mighty-shield' );
             }
 
             return $approve . ' ' . ( self::has_money( $order )
@@ -1007,7 +1007,12 @@ class order_panel {
      */
     public static function is_unsure( $order ) {
 
-        return ! self::has_money( $order ) && ( (string) $order->get_transaction_id() !== '' || $order->get_meta( '_mshield_unsettled' ) === 'yes' );
+        if( self::has_money( $order ) ) return false;
+        if( (string) $order->get_transaction_id() !== '' || $order->get_meta( '_mshield_unsettled' ) === 'yes' ) return true;
+
+        // Asked every time, not only as it was held: another request can have
+        // started a payment at that moment.
+        return response::is_detained( $order ) && ai_capture::has_open( $order );
 
     }
 
@@ -1575,8 +1580,8 @@ class order_panel {
 
             if( $unsure ) {
                 return [ $blocked
-                    ? __( 'Order blocked and cancelled, and the IP added to the blocklist. Check with your payment processor whether the customer was charged, and refund it there if so.', 'mighty-shield' )
-                    : __( 'Order blocked and cancelled. Check with your payment processor whether the customer was charged, and refund it there if so.', 'mighty-shield' ),
+                    ? __( 'Order blocked and cancelled, and the IP added to the blocklist. Check with your payment processor whether a payment was taken or reserved. If so, refund or release it there.', 'mighty-shield' )
+                    : __( 'Order blocked and cancelled. Check with your payment processor whether a payment was taken or reserved. If so, refund or release it there.', 'mighty-shield' ),
                     'warning' ];
             }
 
