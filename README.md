@@ -10,6 +10,15 @@ Fraud prevention for WooCommerce. Scores every order out of 100, optionally asks
 wp plugin install https://github.com/builtmighty/mighty-shield/releases/latest/download/mighty-shield.zip --activate
 ```
 
+## Rate past orders via WP-CLI
+
+```bash
+wp mighty-shield backfill start            # the last 3 years, in the background
+wp mighty-shield backfill start --days=0   # every order
+wp mighty-shield backfill status
+wp mighty-shield backfill stop
+```
+
 ## How it works
 
 Five steps, in this order, on both the classic and the block checkout:

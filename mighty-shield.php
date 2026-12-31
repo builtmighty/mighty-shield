@@ -871,6 +871,12 @@ function load() {
     // any order — see includes/class-backfill.php.
     \MightyShield\Includes\backfill::register();
 
+    // The same pass from a terminal.
+    if( defined( 'WP_CLI' ) && WP_CLI ) {
+        require_once MSHIELD_PATH . 'includes/class-cli-backfill.php';
+        \WP_CLI::add_command( 'mighty-shield backfill', '\MightyShield\Includes\cli_backfill' );
+    }
+
     // Always load admin page so settings are accessible.
     if( is_admin() ) {
         new \MightyShield\Admin\admin_page();

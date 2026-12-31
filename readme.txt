@@ -197,6 +197,7 @@ Fixes three network checks that had never worked and removes a blocking request 
 * New: orders MightyShield holds have their own status, Needs Review, instead of On hold. They go straight to it, without passing through Processing or On hold, so the emails, app alerts and card charges those set off never start. You can also set it by hand on any order to stop it. Customers see On hold in their account.
 * New: approving an order sends it where it was heading, and WooCommerce's own emails go out then, once each. A bank transfer goes to On hold to wait for the money.
 * New: a customer whose order is held at checkout gets a plain receipt that does not mention the review, in place of WooCommerce's "on hold" email. Turn it off under WooCommerce > Settings > Emails.
+* New: rate past orders from WP-CLI, with `wp mighty-shield backfill start`, `status` and `stop`.
 * Changed: undecided orders that earlier versions left On hold move to Needs Review once, in the background, with a note and no emails.
 * Changed: deactivating MightyShield puts held orders back On hold, because WooCommerce hides orders whose status it does not recognise. Deactivate it before going back to an older version.
 * Fixed: changing a held order's status in wp-admin could charge a reserved card before the order was held again. Only approving, blocking, cancelling or refunding takes an order out of Needs Review now.
