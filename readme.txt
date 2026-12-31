@@ -234,6 +234,7 @@ Fixes three network checks that had never worked and removes a blocking request 
 * Fixed: with Payment Plugins for Stripe, an order set to be held before payment could be charged and sent on its way, because that plugin runs the checkout in a way MightyShield did not recognise.
 * Fixed: a background AI review that ran late could put an order somebody had already approved back on hold.
 * Fixed: with Payment Plugins for Stripe, blocking an order whose reserved payment had already been captured said there was nothing to refund, when the gateway had refunded it.
+* Fixed: the Approve button on the order screen, and other blue buttons in MightyShield, turned white with white text when you pointed at them.
 
 = 3.1.0 =
 * Fixed: a real customer who was refused a few times could never check out again. Every refusal counted against their email, phone and address forever, so after three they were marked as having a poor history, which got them refused again. Refusals now fade, losing half their weight every seven days, and retries within the same hour count once. A customer who was only ever refused is back to normal within a few weeks without anybody doing anything. Existing customers are converted on upgrade.
