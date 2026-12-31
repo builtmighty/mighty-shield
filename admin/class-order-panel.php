@@ -1005,7 +1005,7 @@ class order_panel {
      * @param   \WC_Order   $order
      * @return  bool
      */
-    private static function is_unsure( $order ) {
+    public static function is_unsure( $order ) {
 
         return ! self::has_money( $order ) && ( (string) $order->get_transaction_id() !== '' || $order->get_meta( '_mshield_unsettled' ) === 'yes' );
 

@@ -2125,6 +2125,15 @@ $checks = [
                 $c::same( "$where, do not send the link, unsettled: '$unsettled'", $first, stripos( $text, 'do not send' ) !== false );
             }
             $c::same( 'the link is there', true, strpos( $said['result'], 'pay_for_order' ) !== false );
+
+            // The message above is shown once. The page keeps offering the link.
+            $page = new \ReflectionMethod( \MightyShield\Admin\fraud_review::class, 'render_order_decision' );
+            $page->setAccessible( true );
+            ob_start();
+            $page->invoke( ( new \ReflectionClass( \MightyShield\Admin\fraud_review::class ) )->newInstanceWithoutConstructor(), wc_get_order( $o->get_id() ) );
+            $html = ob_get_clean();
+            $c::same( 'the page has the link', true, strpos( $html, 'pay_for_order' ) !== false );
+            $c::same( "the page, check first, unsettled: '$unsettled'", $first, stripos( $html, 'check with your payment processor first' ) !== false );
             $c::same( 'released', 'pending', $c::status( $o ) );
         }
     },

@@ -552,7 +552,9 @@ class fraud_review {
         if( (string) $order->get_meta( '_mshield_detained' ) === 'released' && $order->needs_payment() ) {
             printf(
                 '<label class="ms-paylink"><span>%s</span><input type="text" class="mshield-input" readonly value="%s" onfocus="this.select();"></label>',
-                esc_html__( 'Send the customer this link to pay:', 'mighty-shield' ),
+                order_panel::is_unsure( $order )
+                    ? esc_html__( 'Check with your payment processor first. Only if no earlier payment went through, send the customer this link to pay:', 'mighty-shield' )
+                    : esc_html__( 'Send the customer this link to pay:', 'mighty-shield' ),
                 esc_url( $order->get_checkout_payment_url() )
             );
         }
