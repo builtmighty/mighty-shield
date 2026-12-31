@@ -2513,6 +2513,62 @@ $checks = [
         $c::same( 'cancelled', 'cancelled', $c::status( $o ) );
     },
 
+    'approved-looks-trusted' => function() use ( $c ) {
+        $panel = function( $o ) {
+            ob_start();
+            ( new \ReflectionMethod( order_panel::class, 'render_badge' ) )->invoke(
+                ( new \ReflectionClass( order_panel::class ) )->newInstanceWithoutConstructor(),
+                $o,
+                \MightyShield\Includes\rescore::stored( $o )
+            );
+            return ob_get_clean();
+        };
+        // [ class, number, name ] as the orders list shows them.
+        $list = function( $o ) {
+            $cell = \MightyShield\Admin\order_column::cell( $o );
+            preg_match( '/mshield-rating (s-[a-z]+)/', $cell, $class );
+            preg_match( '/ms-score">(\d+)</', $cell, $score );
+            return [ $class[1] ?? '', $score[1] ?? '' ];
+        };
+        $rated = function( $trust, $level ) use ( $c ) {
+            $o = $c::order( 'bacs' );
+            $o->update_meta_data( '_mshield_risk_trust', $trust );
+            $o->update_meta_data( '_mshield_risk_level', $level );
+            $o->set_status( 'processing' );
+            $o->save();
+            db::save_risk( $o->get_id(), [ 'trust' => $trust, 'risk_level' => $level, 'rated_by' => 'checkout' ] );
+            return $o->get_id();
+        };
+
+        $id = $rated( 23, 'rejected' );
+        $c::same( 'undecided, list', [ 's-rejected', '23' ], $list( wc_get_order( $id ) ) );
+
+        \MightyShield\Protection\outcomes::set_manual( wc_get_order( $id ), 'clean' );
+        $o = wc_get_order( $id );
+        $c::same( 'clean, list', [ 's-trusted', '100' ], $list( $o ) );
+        $c::same( 'clean, list says what it was', true, strpos( \MightyShield\Admin\order_column::cell( $o ), '23' ) !== false );
+        $c::same( 'clean, panel', true, strpos( $panel( $o ), 'ms-badge s-trusted' ) !== false );
+        $c::same( 'clean, panel says what it was', true, strpos( $panel( $o ), '23' ) !== false );
+        $c::same( 'stored on the order', '23', (string) $o->get_meta( '_mshield_risk_trust' ) );
+        $c::same( 'stored for the reports', [ 23.0, 'rejected' ], [ (float) db::get_risk( $id )['trust'], db::get_risk( $id )['risk_level'] ] );
+
+        // Held again after it was approved: the bad rating is news again.
+        $o->set_status( 'needs-review' );
+        $c::same( 'held, list', [ 's-rejected', '23' ], $list( $o ) );
+
+        \MightyShield\Protection\outcomes::set_manual( wc_get_order( $id ), 'fraud' );
+        $c::same( 'fraud, list', [ 's-rejected', '23' ], $list( wc_get_order( $id ) ) );
+
+        \MightyShield\Protection\outcomes::set_manual( wc_get_order( $id ), 'clean' );
+        \MightyShield\Protection\outcomes::record( wc_get_order( $id ), 'chargeback' );
+        $c::same( 'charged back, list', [ 's-rejected', '23' ], $list( wc_get_order( $id ) ) );
+
+        // Trusted already: its own number stands.
+        $id = $rated( 97, 'trusted' );
+        \MightyShield\Protection\outcomes::set_manual( wc_get_order( $id ), 'clean' );
+        $c::same( 'already trusted, list', [ 's-trusted', '97' ], $list( wc_get_order( $id ) ) );
+    },
+
     'stripe-observe' => function() use ( $c ) {
         $c::options( [ 'mshield_enforcement_mode' => 'observe' ] );
         $o = $c::order( 'stripe' );

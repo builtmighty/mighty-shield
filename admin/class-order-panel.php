@@ -269,6 +269,9 @@ class order_panel {
         $rated = $row !== null;
         $trust = $rated ? (float) $row['trust'] : null;
         $level = $rated ? (string) $row['risk_level'] : '';
+        $note  = '';
+
+        if( $rated ) list( $trust, $level, $note ) = trust_badge::shown( $order, $trust, $level );
 
         printf( '<div class="ms-badge %s">', esc_attr( trust_badge::level_class( $level ) ) );
 
@@ -281,6 +284,8 @@ class order_panel {
                 ? risk_levels::label( $level )
                 : __( 'Unrated', 'mighty-shield' ) )
         );
+
+        if( $note !== '' ) printf( '<span class="mshield-hint">%s</span>', esc_html( $note ) );
 
         if( $rated && ( $row['rated_by'] ?? '' ) === 'manual' ) {
             printf(
