@@ -485,8 +485,8 @@ class outcomes {
      * flagged order takes it off the list whether or not anybody used the
      * panel. That was the whole of the record: an outcome of 'approved' and no
      * indication that a person was involved, let alone which one. Orders that
-     * were actually *held* are put back On hold by response::hold_after_payment
-     * instead; this covers the rest.
+     * were actually *held* cannot be completed without a decision; this covers
+     * the rest.
      *
      * @since   3.0.0
      *
@@ -504,21 +504,10 @@ class outcomes {
         if( (string) $order->get_meta( '_mshield_flagged' ) === ''
             && (string) $order->get_meta( '_mshield_card_flagged' ) === '' ) return;
 
-        // And nothing to say about an order that is being HELD rather than
-        // released. hold_paid(), hold_authorized() and mark_detained() all set
-        // _mshield_flagged, so every genuinely held order sailed through the
-        // test above -- and response::hold_after_payment() then dragged it
-        // back to On hold at priority 999 on this very hook. The order was
-        // left carrying a note saying it had been completed without review, a
-        // reviewer's name against a review nobody did, an approved outcome
-        // credited to all its identities, and a status of On hold.
-        //
-        // The same keys set_manual() uses for a real verdict, so anything
-        // reading them could not tell the two apart.
-        $hold = (string) $order->get_meta( '_mshield_hold' );
-
-        if( $hold === 'paid' || $hold === 'authorized' ) return;
-        if( (string) $order->get_meta( '_mshield_detained' ) === 'yes' ) return;
+        // Nor when a hold is still open on it. The only way an order gets
+        // here like that is an approval taking the reserved money, which
+        // moves the order before the reviewer's verdict is written down.
+        if( \MightyShield\Includes\response::is_marked( $order ) ) return;
 
         $user = (int) get_current_user_id();
         if( ! $user ) return;
@@ -582,7 +571,9 @@ class outcomes {
             // drops it and silently sorts by creation date instead.
             'orderby'       => 'modified',
             'order'         => 'ASC',
-            'meta_query'    => [ [ 'key' => '_mshield_outcome', 'compare' => 'NOT EXISTS' ] ], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- a daily batch of 200, not a request
+            // Not meta_query, which posts storage ignores.
+            'meta_key'      => '_mshield_outcome', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- a daily batch of 200, not a request
+            'meta_compare'  => 'NOT EXISTS',
         ] );
 
         foreach( (array) $orders as $order ) {

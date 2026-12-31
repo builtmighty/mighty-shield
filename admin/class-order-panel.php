@@ -30,6 +30,7 @@ use MightyShield\Includes\ai_client;
 use MightyShield\Includes\db;
 use MightyShield\Includes\customer_standing;
 use MightyShield\Includes\entities;
+use MightyShield\Includes\hold;
 use MightyShield\Includes\ip_utils;
 use MightyShield\Includes\rescore;
 use MightyShield\Includes\response;
@@ -52,7 +53,7 @@ class order_panel {
     /**
      * The confirmation before Block, worded for what Block will do to the
      * money on this order. One fixed sentence used to promise a cancellation
-     * on the branch where an unconfirmed release leaves the order on hold.
+     * on the branch where an unconfirmed release leaves the order held.
      *
      * @since   3.0.0
      *
@@ -61,12 +62,20 @@ class order_panel {
      */
     public static function block_confirm( $order ) {
 
-        if( response::is_detained( $order ) ) {
+        if( self::never_charged( $order ) ) {
             return __( 'Block this order? It is cancelled and the address is blocked. Nothing was charged.', 'mighty-shield' );
         }
 
         if( ai_capture::is_authorized( $order ) ) {
-            return __( 'Block this order? The reserved payment is released and the address is blocked. If the processor cannot confirm the release, the order stays on hold.', 'mighty-shield' );
+            return __( 'Block this order? The reserved payment is released and the address is blocked. If the processor cannot confirm the release, the order stays held for review.', 'mighty-shield' );
+        }
+
+        if( self::is_unsure( $order ) ) {
+            return __( 'Block this order? It is cancelled and the address is blocked. Check with your payment processor whether a payment was taken or reserved; nothing is refunded or released for you.', 'mighty-shield' );
+        }
+
+        if( ! self::has_money( $order ) ) {
+            return __( 'Block this order? It is cancelled and the address is blocked. No payment has been recorded.', 'mighty-shield' );
         }
 
         return __( 'Block this order? It is cancelled and the address is blocked. The payment is not refunded; refund it from the order if you need to.', 'mighty-shield' );
@@ -662,7 +671,7 @@ class order_panel {
 
         echo '<div class="ms-decide">';
 
-        printf( '<span class="ms-eyebrow">%s</span>', esc_html__( 'This order is on hold', 'mighty-shield' ) );
+        printf( '<span class="ms-eyebrow">%s</span>', esc_html__( 'This order is held for review', 'mighty-shield' ) );
         printf( '<p class="ms-money">%s</p>', esc_html( self::money_state( $order ) ) );
 
         echo '<p class="ms-buttons">';
@@ -706,12 +715,22 @@ class order_panel {
      */
     public static function money_state( $order ) {
 
-        if( response::is_detained( $order ) ) {
-            return __( 'Nothing was charged. The order never reached the payment processor.', 'mighty-shield' );
+        if( self::cost_nothing( $order ) ) {
+            return __( 'The order total is zero, so nothing was charged.', 'mighty-shield' );
+        }
+
+        if( self::never_charged( $order ) ) {
+            return ai_capture::was_tried( $order )
+                ? __( 'Nothing was charged. An earlier try at paying did not go through.', 'mighty-shield' )
+                : __( 'Nothing was charged. The order never reached the payment processor.', 'mighty-shield' );
         }
 
         if( ai_capture::is_authorized( $order ) ) {
             return __( 'The funds are reserved on the card but not taken.', 'mighty-shield' );
+        }
+
+        if( self::is_unsure( $order ) ) {
+            return __( 'A payment was started, but this order does not show that it finished. Check with your payment processor.', 'mighty-shield' );
         }
 
         if( ! self::has_money( $order ) ) {
@@ -719,6 +738,23 @@ class order_panel {
         }
 
         return __( 'The payment has already been captured in full.', 'mighty-shield' );
+
+    }
+
+    /**
+     * Whether an order was stopped before payment and is still unpaid.
+     *
+     * The mark says how it was held, not what has happened since. A payment
+     * recorded later wins, or Block would say there is nothing to refund.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    public static function never_charged( $order ) {
+
+        return response::is_detained( $order ) && ! self::has_money( $order ) && ! self::is_unsure( $order );
 
     }
 
@@ -732,8 +768,10 @@ class order_panel {
      */
     public static function money_short( $order ) {
 
-        if( response::is_detained( $order ) )        return __( 'Never charged', 'mighty-shield' );
+        if( self::cost_nothing( $order ) )           return __( 'Nothing to pay', 'mighty-shield' );
+        if( self::never_charged( $order ) )          return __( 'Never charged', 'mighty-shield' );
         if( ai_capture::is_authorized( $order ) )    return __( 'Reserved, not taken', 'mighty-shield' );
+        if( self::is_unsure( $order ) )              return __( 'Check with processor', 'mighty-shield' );
         if( ! self::has_money( $order ) )              return __( 'No payment yet', 'mighty-shield' );
 
         return __( 'Taken in full', 'mighty-shield' );
@@ -756,7 +794,7 @@ class order_panel {
 
         if( ! is_a( $order, 'WC_Order' ) ) return '';
 
-        if( response::is_detained( $order ) ) {
+        if( self::never_charged( $order ) ) {
             return __( 'Stopped before payment', 'mighty-shield' );
         }
 
@@ -764,11 +802,20 @@ class order_panel {
             case 'authorized':
                 return __( 'Held on an authorization', 'mighty-shield' );
             case 'paid':
-                return __( 'Held after payment', 'mighty-shield' );
             case 'unavailable':
-                // hold_authorized() asked the gateway to authorize without
-                // charging and it could not, so the order was held anyway.
-                return __( 'Held after payment', 'mighty-shield' );
+                // 'unavailable': hold_authorized() asked the gateway to authorize
+                // without charging and it could not, so it was held anyway.
+                // Either way the money may still be to come, as it is for cash
+                // on delivery and a bank transfer.
+                return self::has_money( $order )
+                    ? __( 'Held after payment', 'mighty-shield' )
+                    : __( 'Held after checkout', 'mighty-shield' );
+        }
+
+        // No hold of ours is open and it is held all the same: somebody chose
+        // the status, on an order we never marked or had already let go.
+        if( hold::is_held( $order ) && ( (string) $order->get_meta( '_mshield_flagged' ) === '' || (string) $order->get_meta( '_mshield_review' ) !== '' ) ) {
+            return __( 'Set by hand', 'mighty-shield' );
         }
 
         if( (string) $order->get_meta( '_mshield_card_flagged' ) === 'yes' ) {
@@ -836,7 +883,7 @@ class order_panel {
      */
     public static function approve_label( $order ) {
 
-        return ! response::is_detained( $order ) && ai_capture::is_authorized( $order )
+        return ai_capture::is_authorized( $order )
             ? __( 'Approve and capture', 'mighty-shield' )
             : __( 'Approve', 'mighty-shield' );
 
@@ -852,12 +899,35 @@ class order_panel {
      */
     public static function decision_hint( $order ) {
 
-        if( response::is_detained( $order ) ) {
-            return __( 'Approve sends the customer back to pay. Block cancels the order and blocks the IP. There is nothing to refund.', 'mighty-shield' );
-        }
-
         if( ai_capture::is_authorized( $order ) ) {
             return __( 'Approve takes the money and moves the order to Processing. Block releases the authorization, cancels the order and blocks the IP, leaving nothing to refund.', 'mighty-shield' );
+        }
+
+        if( hold::is_held( $order ) ) {
+
+            $to = hold::destination( $order );
+
+            $approve = $to === 'pending'
+                ? __( 'Approve sends the customer back to pay.', 'mighty-shield' )
+                : sprintf(
+                    /* translators: %s: order status, e.g. Processing. */
+                    __( 'Approve moves the order to %s.', 'mighty-shield' ),
+                    wc_get_order_status_name( $to )
+                );
+
+            if( self::is_unsure( $order ) ) {
+
+                $first = $to === 'pending'
+                    ? __( 'Check with your payment processor first. If an earlier payment went through, do not send the customer back to pay.', 'mighty-shield' )
+                    : __( 'Check with your payment processor first, in case an earlier payment went through.', 'mighty-shield' );
+
+                return $first . ' ' . $approve . ' ' . __( 'Block cancels the order and blocks the IP. Check with your payment processor whether there is anything to refund or release.', 'mighty-shield' );
+            }
+
+            return $approve . ' ' . ( self::has_money( $order )
+                ? __( 'Block cancels the order and blocks the IP, then tells you how to refund. It will not refund automatically.', 'mighty-shield' )
+                : __( 'Block cancels the order and blocks the IP. There is nothing to refund.', 'mighty-shield' ) );
+
         }
 
         return __( 'Approve moves the order to Processing. Block cancels the order and blocks the IP, then tells you how to refund. It will not refund automatically.', 'mighty-shield' );
@@ -874,34 +944,18 @@ class order_panel {
      */
     public static function needs_decision( $order ) {
 
-        if( ! is_a( $order, 'WC_Order' ) ) return false;
-        if( ! $order->has_status( 'on-hold' ) ) return false;
-
-        // Only a hold MightyShield made. A flag is not a hold: a Low-rated
-        // order that a gateway parked On hold awaiting a bank transfer used to
-        // pass this test on its flag alone, so the queue offered Approve on an
-        // order nobody had paid for, described the money as "taken in full",
-        // and Approve moved it to Processing -- which WooCommerce treats as
-        // paid -- and shipped it.
-        if( response::is_detained( $order ) ) return true;
-
-        // 'released' is the record of a decision already made, not a hold:
-        // with it counted, an approved order left On hold for a bank transfer
-        // was offered Approve again, forever.
-        $hold = (string) $order->get_meta( '_mshield_hold' );
-        if( $hold !== '' && $hold !== 'released' ) return true;
-
-        return (string) $order->get_meta( '_mshield_card_flagged' ) === 'yes';
+        // The status, and nothing else. A flag is a note to a reviewer: a
+        // flagged order waiting for a bank transfer is not ours to release.
+        return hold::is_held( $order );
 
     }
 
     /**
      * Whether money has actually arrived for this order.
      *
-     * WooCommerce's is_paid() is a status test, and an order MightyShield
-     * held after payment is On hold, so that alone would say no to exactly
-     * the orders Approve exists for. The hold meta and the paid date both
-     * record that the charge happened; an authorization is money reserved.
+     * WooCommerce's is_paid() is a status test, and would say no to exactly
+     * the orders Approve exists for. The paid date records that the charge
+     * happened; an authorization is money reserved.
      *
      * @since   3.0.0
      *
@@ -910,11 +964,55 @@ class order_panel {
      */
     private static function has_money( $order ) {
 
+        // WooCommerce records a free order as paid.
+        if( self::cost_nothing( $order ) ) return false;
+
         if( ai_capture::is_authorized( $order ) ) return true;
-        if( (string) $order->get_meta( '_mshield_hold' ) === 'paid' ) return true;
+
+        // Not _mshield_hold. 'paid' there is how the order was meant to be
+        // held, and on cash on delivery nothing has been paid by then.
         if( $order->get_date_paid() ) return true;
 
+        // Stripe charges a payment it wants to review itself, and records no
+        // paid date until that is over.
+        if( $order->get_payment_method() === 'stripe' && $order->get_meta( '_stripe_charge_captured' ) === 'yes' ) return true;
+
         return $order->is_paid();
+
+    }
+
+    /**
+     * Whether an order was free, rather than paid and then edited down to zero.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    private static function cost_nothing( $order ) {
+
+        return (float) $order->get_total() <= 0 && (string) $order->get_transaction_id() === '';
+
+    }
+
+    /**
+     * Whether the processor has heard of this order, but nothing here says how
+     * that ended: a bank debit still clearing, a gateway we cannot read, or an
+     * earlier try that could not be cancelled.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    public static function is_unsure( $order ) {
+
+        if( self::has_money( $order ) ) return false;
+        if( (string) $order->get_transaction_id() !== '' || $order->get_meta( '_mshield_unsettled' ) === 'yes' ) return true;
+
+        // Asked every time, not only as it was held: another request can have
+        // started a payment at that moment.
+        return response::is_detained( $order ) && ai_capture::has_open( $order );
 
     }
 
@@ -974,6 +1072,11 @@ class order_panel {
 
         check_admin_referer( 'mshield_order_action_' . $order_id );
 
+        // Before the order is read, so what is read is what the last decision
+        // left behind.
+        $deciding = \in_array( $do, [ 'approve', 'block' ], true );
+        $claimed  = ! $deciding || self::claim( $order_id );
+
         $order = wc_get_order( $order_id );
 
         $allowed = [ 'rate', 'verdict_clean', 'verdict_fraud', 'approve', 'block', 'forgive' ];
@@ -983,6 +1086,17 @@ class order_panel {
         // payment method and no edit URL, and white-screened here.
         if( ! $order instanceof \WC_Order || ! \in_array( $do, $allowed, true ) ) {
             wp_die( esc_html__( 'Invalid MightyShield order request.', 'mighty-shield' ), '', [ 'response' => 400 ] );
+        }
+
+        if( ! $claimed ) {
+            $this->finish( $order, [ __( 'Nothing was changed. Somebody else is deciding this order right now. Look again in a moment.', 'mighty-shield' ), 'warning' ] );
+        }
+
+        // Decided since the page was opened. A review email reaches several
+        // people, and a second Approve on an order somebody else has denied
+        // would take it out of Cancelled and ship it.
+        if( $deciding && ! self::needs_decision( $order ) ) {
+            $this->finish( $order, [ __( 'Nothing was changed. This order is no longer waiting for a decision.', 'mighty-shield' ), 'warning' ] );
         }
 
         // Approve and Block move money before they move the status, and the
@@ -995,8 +1109,6 @@ class order_panel {
         // verdict_* change neither, so suppressing the hold for their whole
         // request bought nothing and would have swallowed a transition some
         // other plugin made during set_manual()'s save.
-        $deciding = in_array( $do, [ 'approve', 'block' ], true );
-
         if( $deciding ) response::deciding( true );
 
         try {
@@ -1028,11 +1140,88 @@ class order_panel {
 
         } finally {
 
-            if( $deciding ) response::deciding( false );
+            if( $deciding ) {
+                response::deciding( false );
+                self::unclaim( $order_id );
+            }
 
         }
 
         fraud_review::flush_count();
+
+        $this->finish( $order, $notice );
+
+    }
+
+    /**
+     * Claim an order for one decision, waiting for any other to finish.
+     *
+     * A double click sends two requests, and both find the order held. Each
+     * would approve it, and the customer would be emailed twice; an Approve and
+     * a Block together could charge a card on an order being cancelled.
+     *
+     * A lock in the database rather than an option or a transient: it goes when
+     * the request does, however the request ends, so none is ever left behind.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     * @param   int     $wait       Seconds. Taking a payment can be slow.
+     * @return  bool    False when somebody else still has it.
+     */
+    public static function claim( $order_id, $wait = 20 ) {
+
+        global $wpdb;
+
+        // Null is a database that cannot lock. Refusing then would mean no
+        // order could ever be approved there.
+        return $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', self::lock_name( $order_id ), $wait ) ) !== '0'; // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+
+    }
+
+    /**
+     * Let go of an order claimed with claim().
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     */
+    public static function unclaim( $order_id ) {
+
+        global $wpdb;
+
+        $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', self::lock_name( $order_id ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+
+    }
+
+    /**
+     * What an order's lock is called. The name is shared by every site on the
+     * database server, and cannot be longer than 64 characters.
+     *
+     * @since   3.2.0
+     *
+     * @param   int     $order_id
+     * @return  string
+     */
+    public static function lock_name( $order_id ) {
+
+        global $wpdb;
+
+        return 'mshield_' . md5( DB_NAME . '|' . $wpdb->prefix . '|' . (int) $order_id );
+
+    }
+
+    /**
+     * Say what happened, on the screen the click came from.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   array       $notice     [ message, type ]
+     */
+    private function finish( $order, $notice ) {
+
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended -- handle() has checked the nonce
 
         // Back to the queue, if that is where the click came from. The queue
         // renders inside the app chrome, where suppress_notices() has stripped
@@ -1040,7 +1229,7 @@ class order_panel {
         // not the order-screen one that render_notice() drains.
         $return = isset( $_REQUEST['ms_return'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['ms_return'] ) ) : '';
 
-        if( $return === 'queue' ) {
+        if( $return === 'queue' || $return === 'order' ) {
 
             set_transient( 'mshield_admin_notice', [ 'order_action', $notice[0], $notice[1] ], 60 );
 
@@ -1049,12 +1238,16 @@ class order_panel {
             $paged = isset( $_REQUEST['ms_paged'] ) ? absint( wp_unslash( $_REQUEST['ms_paged'] ) ) : 0;
             if( $paged > 1 ) $url = add_query_arg( 'paged', $paged, $url );
 
+            if( $return === 'order' ) $url = fraud_review::order_url( $order );
+
             wp_safe_redirect( $url );
             exit;
 
         }
 
-        set_transient( 'mshield_order_notice_' . $order_id, $notice, 60 );
+        // phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+        set_transient( 'mshield_order_notice_' . $order->get_id(), $notice, 60 );
 
         wp_safe_redirect( $order->get_edit_order_url() );
         exit;
@@ -1179,103 +1372,75 @@ class order_panel {
      */
     private function approve( $order ) {
 
-        // A detained order was stopped BEFORE payment: no charge was taken and
-        // no authorization exists, so there is nothing to capture and nothing
-        // that would justify Processing. Moving it there would mark an unpaid
-        // order as paid and release it to fulfilment — the same free-order
-        // failure the detain itself exists to prevent, just via the admin.
-        //
-        // Approving one means letting the customer pay, so it goes back to
-        // Pending and the merchant sends them the payment link.
-        if( response::is_detained( $order ) ) {
+        // Take reserved money first. An order must never move on the strength
+        // of money that did not actually move.
+        $captured = ai_capture::is_authorized( $order );
 
-            $url = response::release( $order );
-
-            \MightyShield\Protection\outcomes::set_manual( $order, 'clean' );
-
-            db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'flagged', 'Held order #' . $order->get_id() . ' released for payment' );
-
-            return [ sprintf(
-                /* translators: %s: checkout payment URL. */
-                __( 'Order released. It was never charged, so send the customer this link to pay: %s', 'mighty-shield' ),
-                esc_url_raw( $url )
-            ), 'success' ];
-
-        }
-
-        // Capture first when funds are only reserved. An order must never move
-        // to Processing on the strength of money that did not actually move.
-        if( ai_capture::is_authorized( $order ) ) {
+        if( $captured ) {
 
             $result = ai_capture::capture( $order );
+
+            // The gateway saves its own copy of the order.
+            $order = wc_get_order( $order->get_id() );
 
             if( is_wp_error( $result ) ) {
 
                 $order->add_order_note( 'MightyShield: ' . sprintf(
                     /* translators: %s: gateway error. */
-                    __( 'Approve failed. The authorization could not be captured: %s. The order remains on hold.', 'mighty-shield' ),
+                    __( 'Approve failed. The authorization could not be captured: %s. The order is still held for review.', 'mighty-shield' ),
                     $result->get_error_message()
                 ) );
-                $order->save();
 
                 return [ sprintf(
                     /* translators: %s: gateway error. */
-                    __( 'Capture failed: %s. The order is still on hold.', 'mighty-shield' ),
+                    __( 'Capture failed: %s. The order is still held for review.', 'mighty-shield' ),
                     $result->get_error_message()
                 ), 'error' ];
 
             }
 
-            // Most gateway capture handlers call payment_complete() themselves.
-            // Re-read the order and only transition if they did not.
-            $order = wc_get_order( $order->get_id() );
-
         }
 
-        // Release the post-payment hold BEFORE the status moves. The hold's
-        // hook fires inside update_status() at priority 999 and re-holds any
-        // order still marked 'paid'; with the mark still on, Approve was undone
-        // in the same request that reported it done.
-        if( $order->get_meta( '_mshield_hold' ) === 'paid' ) {
-            $order->update_meta_data( '_mshield_hold', 'released' );
-            $order->save();
-        }
+        // Before the release, which may settle it.
+        $unsure = self::is_unsure( $order );
 
-        // No money, no Processing. An order still waiting for a bank
-        // transfer or a cheque must not be marked paid by a fraud verdict;
-        // the verdict is recorded and the status is the gateway's to move.
-        if( ! self::has_money( $order ) ) {
-
-            // The decision is made, so the hold is over even though the status
-            // is not ours to move; otherwise the order stays in the queue with
-            // Approve offered again.
-            if( (string) $order->get_meta( '_mshield_hold' ) !== '' ) {
-                $order->update_meta_data( '_mshield_hold', 'released' );
-                $order->save();
-            }
-
-            \MightyShield\Protection\outcomes::set_manual( $order, 'clean' );
-
-            db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'flagged', 'Order #' . $order->get_id() . ' cleared in review while still awaiting payment' );
-
-            return [ __( 'Verdict recorded. No payment has arrived for this order yet, so its status was left alone; it will move on when the payment does.', 'mighty-shield' ), 'success' ];
-
-        }
-
-        if( ! $order->has_status( [ 'processing', 'completed' ] ) ) {
-            $order->update_status( 'processing', __( 'MightyShield: approved in review.', 'mighty-shield' ) );
-        } else {
-            $order->add_order_note( 'MightyShield: ' . __( 'Approved in review.', 'mighty-shield' ) );
-        }
-
-        // The decision reaches identity reputation. The old panel wrote its own
-        // meta key and stopped there, so denying a fraudulent order taught the
-        // scoring engine precisely nothing.
+        // The verdict before the status. Moving to Completed asks who reviewed
+        // the order, and it has to find an answer.
         \MightyShield\Protection\outcomes::set_manual( $order, 'clean' );
 
-        db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'flagged', 'Order #' . $order->get_id() . ' approved in review' );
+        // WooCommerce's own emails go out as the order moves.
+        $to = hold::release( $order, $captured );
 
-        return [ __( 'Order approved.', 'mighty-shield' ), 'success' ];
+        db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'flagged', 'Order #' . $order->get_id() . ' approved in review, now ' . $to );
+
+        if( $to === 'pending' ) {
+
+            // WooCommerce sends it when the customer pays, but only once per
+            // order, and staff who had one have been told to stop since.
+            $order->set_new_order_email_sent( false );
+            $order->save();
+
+            if( $unsure ) {
+                return [ sprintf(
+                    /* translators: %s: checkout payment URL. */
+                    __( 'Order released. Check with your payment processor first: an earlier payment may have gone through. If it did, do not send this link. If it did not, send it to the customer to pay: %s', 'mighty-shield' ),
+                    esc_url_raw( $order->get_checkout_payment_url() )
+                ), 'success' ];
+            }
+
+            return [ sprintf(
+                /* translators: %s: checkout payment URL. */
+                __( 'Order released. It has not been paid for, so send the customer this link to pay: %s', 'mighty-shield' ),
+                esc_url_raw( $order->get_checkout_payment_url() )
+            ), 'success' ];
+
+        }
+
+        return [ sprintf(
+            /* translators: %s: order status, e.g. Processing. */
+            __( 'Order approved. It is now %s.', 'mighty-shield' ),
+            wc_get_order_status_name( $to )
+        ), 'success' ];
 
     }
 
@@ -1295,7 +1460,7 @@ class order_panel {
         // authorization to void and nothing to refund. Without this branch it
         // would fall through to the captured-payment path and tell the merchant
         // their money was taken and needs refunding, which is simply untrue.
-        if( response::is_detained( $order ) ) {
+        if( self::never_charged( $order ) ) {
 
             $order->add_order_note( 'MightyShield: ' . __( 'Blocked in review. No payment was ever taken, so there is nothing to refund.', 'mighty-shield' ) );
             $order->save();
@@ -1323,14 +1488,14 @@ class order_panel {
 
                 $order->add_order_note( 'MightyShield: ' . sprintf(
                     /* translators: %s: gateway error. */
-                    __( 'Block failed. The authorization could not be released: %s. The order remains on hold.', 'mighty-shield' ),
+                    __( 'Block failed. The authorization could not be released: %s. The order is still held for review.', 'mighty-shield' ),
                     $result->get_error_message()
                 ) );
                 $order->save();
 
                 return [ sprintf(
                     /* translators: %s: gateway error. */
-                    __( 'Could not release the authorization: %s. The order is still on hold.', 'mighty-shield' ),
+                    __( 'Could not release the authorization: %s. The order is still held for review.', 'mighty-shield' ),
                     $result->get_error_message()
                 ), 'error' ];
 
@@ -1346,25 +1511,29 @@ class order_panel {
             // the order stays where it is. Cancelling an order whose funds may
             // still be reserved helps nobody: it reads as finished, the money is
             // not back with the customer, and nothing on the screen says to go
-            // and look. Leaving it on hold keeps it in the queue until somebody
-            // has checked the processor.
+            // and look. Leaving it held keeps it in the queue until somebody has
+            // checked the processor.
             if( ! $confirmed ) {
 
-                $order->add_order_note( 'MightyShield: ' . __( 'Block attempted. The release was sent to the payment processor, which did not report back whether it completed, so the order has been left on hold. Check the authorization in your processor dashboard, then block it again or cancel it by hand.', 'mighty-shield' ) );
+                $order->add_order_note( 'MightyShield: ' . __( 'Block attempted. The release was sent to the payment processor, which did not report back whether it completed, so the order is still held for review. Check the authorization in your processor dashboard, then block it again or cancel it by hand.', 'mighty-shield' ) );
                 $order->save();
 
                 db::log_event(
                     ip_utils::order_ip( $order ),
                     'risk_engine',
                     'flagged',
-                    'Order #' . $order->get_id() . ' block attempted, authorization release UNCONFIRMED by the processor — left on hold'
+                    'Order #' . $order->get_id() . ' block attempted, authorization release UNCONFIRMED by the processor — still held'
                 );
 
-                return [ __( 'The release was sent to your payment processor, but it did not confirm the authorization was cancelled. The order has been left on hold so it stays in your queue. Check it in your processor dashboard.', 'mighty-shield' ), 'warning' ];
+                return [ __( 'The release was sent to your payment processor, but it did not confirm the authorization was cancelled. The order is still held for review, so it stays in your queue. Check it in your processor dashboard.', 'mighty-shield' ), 'warning' ];
 
             }
 
-            $order->add_order_note( 'MightyShield: ' . __( 'Blocked in review. The authorization was released.', 'mighty-shield' ) );
+            $refunded = ( $result === ai_capture::REFUNDED );
+
+            $order->add_order_note( 'MightyShield: ' . ( $refunded
+                ? __( 'Blocked in review. The payment had already been captured, so the payment gateway refunded it in full.', 'mighty-shield' )
+                : __( 'Blocked in review. The authorization was released.', 'mighty-shield' ) ) );
             $order->save();
 
             // Some gateways cancel the order themselves once the void lands.
@@ -1382,9 +1551,43 @@ class order_panel {
                 'Order #' . $order->get_id() . ' blocked in review, authorization released'
             );
 
+            if( $refunded ) {
+                return [ $blocked
+                    ? __( 'Order blocked and cancelled, and the IP added to the blocklist. The payment had already been captured, so it was refunded in full.', 'mighty-shield' )
+                    : __( 'Order blocked and cancelled. The payment had already been captured, so it was refunded in full.', 'mighty-shield' ),
+                    'success' ];
+            }
+
             return [ $blocked
                 ? __( 'Order blocked. The authorization was released, the order cancelled, and the IP added to the blocklist. Nothing was taken, so there is nothing to refund.', 'mighty-shield' )
                 : __( 'Order blocked. The authorization was released and the order cancelled. Nothing was taken, so there is nothing to refund.', 'mighty-shield' ),
+                'success' ];
+
+        }
+
+        // Held before any money arrived: cash on delivery, or a transfer
+        // nobody has sent.
+        if( ! self::has_money( $order ) ) {
+
+            // Asked first: cancelling can change the answer.
+            $unsure = self::is_unsure( $order );
+
+            $order->update_status( 'cancelled', __( 'MightyShield: blocked in review.', 'mighty-shield' ) );
+
+            \MightyShield\Protection\outcomes::set_manual( $order, 'fraud' );
+
+            db::log_event( ip_utils::order_ip( $order ), 'risk_engine', 'blocked', 'Order #' . $order->get_id() . ' blocked in review' );
+
+            if( $unsure ) {
+                return [ $blocked
+                    ? __( 'Order blocked and cancelled, and the IP added to the blocklist. Check with your payment processor whether a payment was taken or reserved. If so, refund or release it there.', 'mighty-shield' )
+                    : __( 'Order blocked and cancelled. Check with your payment processor whether a payment was taken or reserved. If so, refund or release it there.', 'mighty-shield' ),
+                    'warning' ];
+            }
+
+            return [ $blocked
+                ? __( 'Order blocked and cancelled, and the IP added to the blocklist. No payment has been recorded, so there is nothing to refund.', 'mighty-shield' )
+                : __( 'Order blocked and cancelled. No payment has been recorded, so there is nothing to refund.', 'mighty-shield' ),
                 'success' ];
 
         }

@@ -72,7 +72,7 @@ $model_select = function( $key ) {
                         'inline' => __( 'During checkout', 'mighty-shield' ),
                         'async'  => __( 'Just after checkout', 'mighty-shield' ),
                     ], settings::get( 'mshield_ai_mode' ), [], __( 'When to review', 'mighty-shield' ) ); ?>
-                    <span class="mshield-hint"><?php esc_html_e( 'Reviewing during checkout is the only way to hold a card before it is charged. Reviewing just after keeps a slow provider out of the shopper\'s way; a held order is put on hold moments later instead.', 'mighty-shield' ); ?></span>
+                    <span class="mshield-hint"><?php esc_html_e( 'Reviewing during checkout is the only way to hold a card before it is charged. Reviewing just after keeps a slow provider out of the shopper\'s way; a held order moves to Needs Review moments later instead.', 'mighty-shield' ); ?></span>
                 </td>
             </tr>
         </table>

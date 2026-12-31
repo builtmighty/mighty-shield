@@ -39,7 +39,10 @@ use MightyShield\Includes\ip_data;
 use MightyShield\Includes\risk_context;
 use MightyShield\Includes\risk_levels;
 use MightyShield\Includes\response;
+use MightyShield\Includes\review_email;
 use MightyShield\Includes\actions;
+use MightyShield\Includes\hold;
+use MightyShield\Includes\ai_capture;
 use MightyShield\Includes\rescore;
 use MightyShield\Includes\backfill;
 
@@ -617,6 +620,16 @@ class risk_recorder {
         // report disagreed with the order in front of it.
         if( $enforcing && ! $exempt && $resolved === actions::REJECT ) $resolved = actions::HOLD_UNPAID;
 
+        // An earlier try at this order said to reserve the money, and the
+        // customer came back with a method that can only take it. However well
+        // this try rates, that one was not decided yet.
+        if( $enforcing && ! $exempt && hold::cannot_reserve( $order, (string) $order->get_payment_method() ) ) $resolved = actions::HOLD_UNPAID;
+
+        // The same when this method can reserve: a better rating does not turn
+        // "reserve only" into a full charge. Reserving again is also what closes
+        // a bank prompt the first try left open.
+        if( $enforcing && ! $exempt && $resolved !== actions::HOLD_UNPAID && ai_capture::to_reserve( $order ) ) $resolved = actions::HOLD_AUTHORIZED;
+
         // A second attempt on the same order -- WooCommerce reuses a pending
         // order when the shopper retries -- would replace the first attempt's
         // rating outright. Keep it on the order first.
@@ -680,7 +693,13 @@ class risk_recorder {
         // is allowlisted -- and the last two are precisely the cases a
         // merchant tuning their thresholds needs to see. Putting this after
         // dispatch() would have made it unreachable in exactly those cases.
-        response::maybe_alert( $order, $verdict );
+        //
+        // Except an order about to be held, which has an email of its own that
+        // says more. Two about one order is how both get ignored.
+        $will_hold = $enforcing && ! $exempt && review_email::covers( $resolved )
+            && ( $resolved === actions::HOLD_UNPAID || ! response::approval_stands( $order ) );
+
+        if( ! $will_hold ) response::maybe_alert( $order, $verdict );
 
         // The verdict is on record and visible on the order. The allowlist
         // stops here, at the one place that acts on it.
