@@ -27,6 +27,7 @@ use MightyShield\Includes\exempt;
 use MightyShield\Includes\response;
 use MightyShield\Includes\risk_context;
 use MightyShield\Includes\risk_levels;
+use MightyShield\Includes\review_email;
 use MightyShield\Includes\settings;
 
 defined( 'ABSPATH' ) || exit;
@@ -186,7 +187,8 @@ class ai_async {
         // Rate order, or the merchant switching back to inline mid-flight.
         if( (string) $order->get_meta( '_mshield_ai_queued' ) === '' ) return;
 
-        if( (string) $order->get_meta( '_mshield_ai_rating' ) !== '' ) {
+        // Rated already, or decided by a person, who outranks it.
+        if( (string) $order->get_meta( '_mshield_ai_rating' ) !== '' || self::is_decided( $order ) ) {
             self::dequeue( $order );
             return;
         }
@@ -244,9 +246,19 @@ class ai_async {
                 return;
             }
 
+            // Read again: the answer takes seconds, and somebody may have
+            // decided in the meantime.
+            if( self::is_decided( wc_get_order( $order_id ) ) ) {
+                self::dequeue( $order );
+                return;
+            }
+
             $verdict = risk_context::evaluate();
 
-            $action = self::action_for( $order, risk_levels::action( $verdict['risk_level'] ) );
+            // Payment has started, or has gone through. Even an order that is
+            // still Pending may have a shopper answering their bank's 3-D
+            // Secure prompt, so nothing here may claim to stop a charge.
+            $action = actions::resolve_post_payment( risk_levels::action( $verdict['risk_level'] ), $order );
 
             $exempt = exempt::suppresses_action_for_order( $order );
 
@@ -301,6 +313,27 @@ class ai_async {
     }
 
     /**
+     * Whether a person has settled an order: let it go, or stopped it for good.
+     *
+     * Marked as fraud while the customer is still paying is not settled. The
+     * review can only agree, and the order still has to be held.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order|false $order
+     * @return  bool
+     */
+    private static function is_decided( $order ) {
+
+        if( ! $order instanceof \WC_Order ) return false;
+
+        $review = (string) $order->get_meta( '_mshield_review' );
+
+        return $review === 'fraud' ? $order->has_status( [ 'cancelled', 'refunded', 'trash' ] ) : $review !== '';
+
+    }
+
+    /**
      * Take an order out of the queue.
      *
      * @since   3.0.0
@@ -313,42 +346,8 @@ class ai_async {
         $order->delete_meta_data( '_mshield_ai_attempts' );
         $order->save();
 
-    }
-
-    /**
-     * What this verdict can still do to the order, at this moment.
-     *
-     * resolve_post_payment() is the right answer for the card pass, which only
-     * ever runs for a real card processor once money has moved. On its own it
-     * is the wrong answer here: this review is scheduled from
-     * woocommerce_checkout_order_processed, which runs BEFORE process_payment,
-     * so on a bank transfer, cheque or cash-on-delivery order there may be no
-     * money at all fifteen seconds later.
-     *
-     * Collapsing a refusal to hold_paid on one of those wrote the money has
-     * been taken onto an order nobody had paid for -- and order_panel's
-     * has_money() reads that same meta, so Approve then skipped its own guard
-     * against moving an unpaid order to Processing and the merchant shipped
-     * against a bank transfer that never arrived.
-     *
-     * @since   3.0.0
-     *
-     * @param   \WC_Order   $order
-     * @param   string      $action
-     * @return  string
-     */
-    private static function action_for( $order, $action ) {
-
-        // Paid, or the funds are reserved: the card pass's assumption holds,
-        // and refusing or authorizing really are off the table.
-        if( $order->is_paid() || $order->get_date_paid() ) {
-            return actions::resolve_post_payment( $action, $order );
-        }
-
-        // Otherwise the order is in exactly the position the inline path would
-        // have found it in, so it gets the inline answer -- which knows about
-        // offline gateways and routes them to an unpaid hold.
-        return actions::resolve( $action, $order );
+        // The New order email was waiting to hear whether the order is held.
+        review_email::stop_waiting( $order->get_id() );
 
     }
 
@@ -364,14 +363,11 @@ class ai_async {
         $orders = wc_get_orders( [
             'limit'      => 50,
             'return'     => 'ids',
-            'meta_query' => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- a daily batch of 50, not a request
-                [
-                    'key'     => '_mshield_ai_queued',
-                    'value'   => time() - self::STALE,
-                    'compare' => '<',
-                    'type'    => 'NUMERIC',
-                ],
-            ],
+            // Not meta_query, which posts storage ignores.
+            'meta_key'     => '_mshield_ai_queued', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- a daily batch of 50, not a request
+            'meta_value'   => time() - self::STALE, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+            'meta_compare' => '<',
+            'meta_type'    => 'NUMERIC',
         ] );
 
         foreach( (array) $orders as $id ) {

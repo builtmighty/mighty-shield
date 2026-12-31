@@ -272,13 +272,15 @@ $mshield_half_life_days = max( 1, (int) round( entities::refusal_half_life() / D
                         $mshield_level   = (string) $mshield_order->get_meta( '_mshield_risk_level' );
                         $mshield_trust   = $mshield_order->get_meta( '_mshield_risk_trust' );
                         $mshield_verdict = \MightyShield\Protection\outcomes::verdict( $mshield_order );
+                        $mshield_cleared = '';
+                        if( $mshield_level !== '' ) list( $mshield_trust, $mshield_level, $mshield_cleared ) = \MightyShield\Includes\trust_badge::shown( $mshield_order, $mshield_trust, $mshield_level );
                         $mshield_placed  = $mshield_order->get_date_created();
                     ?>
                     <tr>
                         <td><a href="<?php echo esc_url( $mshield_order->get_edit_order_url() ); ?>">#<?php echo esc_html( $mshield_order->get_order_number() ); ?></a></td>
                         <td><?php echo esc_html( $mshield_placed ? wp_date( get_option( 'date_format' ), $mshield_placed->getTimestamp() ) : '—' ); ?></td>
                         <td><?php echo esc_html( wc_get_order_status_name( $mshield_order->get_status() ) ); ?></td>
-                        <td><?php
+                        <td<?php echo $mshield_cleared !== '' ? ' title="' . esc_attr( $mshield_cleared ) . '"' : ''; ?>><?php
                             echo esc_html( $mshield_level !== ''
                                 ? sprintf( '%s/100 · %s', number_format_i18n( (float) $mshield_trust ), risk_levels::label( $mshield_level ) )
                                 : '—' );

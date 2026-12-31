@@ -156,10 +156,12 @@ class order_column {
         $level  = (string) $order->get_meta( '_mshield_risk_level' );
         $manual = (string) $order->get_meta( '_mshield_rated_by' ) === 'manual';
 
+        list( $trust, $level, $cleared ) = trust_badge::shown( $order, $trust, $level );
+
         $out = sprintf(
             $open,
             esc_attr( trust_badge::level_class( $level ) ),
-            ' title="' . esc_attr( self::tooltip( $order, $trust, $level, $manual ) ) . '"'
+            ' title="' . esc_attr( self::tooltip( $order, $trust, $level, $manual, $cleared ) ) . '"'
         );
 
         $out .= '<strong class="ms-score">' . esc_html( (string) (int) round( (float) $trust ) ) . '</strong>';
@@ -171,7 +173,7 @@ class order_column {
         // A rating worked out after the fact could not replay the bot, timing or
         // device layers. Marked, because a partial 90 and a checkout 90 are not
         // the same statement and the column is where they sit side by side.
-        if( $manual ) {
+        if( $manual && $cleared === '' ) {
             $out .= '<span class="ms-partial" aria-hidden="true">*</span>';
         }
 
@@ -188,9 +190,12 @@ class order_column {
      * @param   mixed       $trust
      * @param   string      $level
      * @param   bool        $manual
+     * @param   string      $cleared    trust_badge::shown()'s note, or ''.
      * @return  string
      */
-    private static function tooltip( $order, $trust, $level, $manual ) {
+    private static function tooltip( $order, $trust, $level, $manual, $cleared ) {
+
+        if( $cleared !== '' ) return $cleared;
 
         $parts = [ sprintf(
             /* translators: 1: trust rating, 2: risk level name. */

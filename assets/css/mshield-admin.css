@@ -777,9 +777,9 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
     box-shadow:var(--shadow); height:auto; padding:var(--sp-3) 13px;
 }
 .mshield-app .button-primary { border-color:transparent; background:var(--brand); color:var(--on-brand); text-shadow:none; }
-.mshield-app .button-primary:hover { filter:brightness(1.08); background:var(--brand); }
 .mshield-app .button:hover { background:var(--surface-2); color:var(--fg); border-color:var(--line); }
-.mshield-app .button-primary:hover { color:var(--on-brand); }
+/* After the rule above, which matches a primary button too and weighs the same. */
+.mshield-app .button-primary:hover { filter:brightness(1.08); border-color:transparent; background:var(--brand); color:var(--on-brand); }
 .mshield-app .button.button-small { padding:var(--sp-2) var(--sp-5); font-size:var(--text-base); }
 
 /* WordPress notices inside the app keep their own colors but round off. */
@@ -1285,6 +1285,23 @@ body.mshield-theme-dark #wpfooter { color:#6f7987; }
 .mshield-queuerow .ms-rowactions { display:flex; gap:var(--sp-3); justify-content:flex-end; flex-wrap:nowrap; }
 .mshield-queuerow .ms-rowactions .mshield-btn { white-space:nowrap; }
 .mshield-queuerow .ms-rowactions .ms-block { color:var(--ink-danger); }
+
+/* ---------- One order under review ----------
+   Reached from the review email, usually on a phone, so it is a single column
+   with buttons a thumb can hit. */
+.mshield-review { max-width:680px; overflow-wrap:anywhere; }
+.mshield-review h2 { margin:0 0 var(--sp-5); }
+.mshield-review .ms-tags { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-5); margin:0 0 var(--sp-8); }
+.mshield-review dl { display:grid; grid-template-columns:84px minmax(0,1fr); gap:var(--sp-4) var(--sp-6); margin:0 0 var(--sp-8); font-size:var(--text-lg); }
+.mshield-review dt { color:var(--fg-3); }
+.mshield-review dd { margin:0; }
+.mshield-review ul { margin:0 0 var(--sp-8) 18px; list-style:disc; }
+.mshield-review .ms-decided { font-weight:600; }
+.mshield-review .ms-choices { display:flex; flex-wrap:wrap; gap:var(--sp-6); }
+.mshield-review .ms-choices form { flex:1 1 200px; margin:0; }
+.mshield-review .ms-choices .mshield-btn { width:100%; min-height:44px; justify-content:center; }
+.mshield-review .ms-paylink span { display:block; margin-bottom:var(--sp-3); }
+.mshield-review .ms-paylink .mshield-input { width:100%; box-sizing:border-box; }
 
 /* The back link that stands in for the tab cards on a screen reached from
    WooCommerce -> Orders rather than from the tab row. */

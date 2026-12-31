@@ -425,6 +425,49 @@ class response {
 
         self::mark_detained( $order, $reason );
 
+        // Ending the request here would cut off everybody after us on this
+        // hook. WooCommerce Subscriptions is one: it makes the subscription
+        // there, from the cart, so the customer paid later and had none.
+        $hook = 'woocommerce_checkout_order_processed';
+
+        if( doing_action( $hook ) ) {
+            add_action( $hook, function() use ( $order ) { self::end_classic( $order ); }, PHP_INT_MAX );
+            return;
+        }
+
+        self::end_classic( $order );
+
+    }
+
+    /**
+     * Hold an order before payment, for a caller that answers the shopper itself.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  string      Where to send the shopper.
+     */
+    public static function detain_here( $order ) {
+
+        self::mark_detained( $order, '' );
+
+        if( function_exists( 'wc_empty_cart' ) ) wc_empty_cart();
+
+        /** This filter is documented in end_classic(). */
+        return apply_filters( 'mshield_detained_redirect', $order->get_checkout_order_received_url(), $order );
+
+    }
+
+    /**
+     * Send the shopper to the order received page, before WooCommerce gets to
+     * the payment.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     */
+    private static function end_classic( $order ) {
+
         if( function_exists( 'wc_empty_cart' ) ) wc_empty_cart();
 
         $url = $order->get_checkout_order_received_url();
@@ -450,6 +493,42 @@ class response {
     }
 
     /**
+     * Hold an order before payment, whichever way this request allows.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   string      $reason
+     */
+    private static function detain( $order, $reason ) {
+
+        // By the hook before the kind of request. Payment Plugins for Stripe
+        // runs the classic checkout inside a REST request, and there the block
+        // checkout's way of stopping a payment stops nothing.
+        $classic = doing_action( 'woocommerce_checkout_order_processed' );
+
+        if( ! $classic && defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+            self::detain_store_api( $order, $reason );
+        } else {
+            self::detain_classic( $order, $reason );
+        }
+
+    }
+
+    /**
+     * Whether a customer is placing an order right now, before any payment.
+     *
+     * @since   3.2.0
+     *
+     * @return  bool
+     */
+    private static function at_checkout() {
+
+        return doing_action( 'woocommerce_checkout_order_processed' ) || doing_action( 'woocommerce_store_api_checkout_order_processed' );
+
+    }
+
+    /**
      * Hold an order on the Store API (block checkout) without contacting the
      * processor.
      *
@@ -459,7 +538,7 @@ class response {
      * so clearing it and substituting our own handler is gateway-agnostic.
      *
      * IMPORTANT: the order stays "pending" here on purpose. The route chooses
-     * its branch with `if ( $this->order->needs_payment() )`, and an on-hold
+     * its branch with `if ( $this->order->needs_payment() )`, and a held
      * order reports needs_payment() === false, which routes into
      * process_without_payment() → payment_complete() → a free order. The status
      * change happens inside our payment handler, after the branch is chosen.
@@ -471,6 +550,20 @@ class response {
      */
     public static function detain_store_api( $order, $reason = '' ) {
 
+        // Nothing to pay, so the route completes the order without asking for a
+        // payment, and the handler below would never run.
+        if( ! $order->needs_payment() ) {
+            self::hold_paid( $order, $reason );
+        }
+
+        // Marked now, in case something fails before the handler below runs. The
+        // order stays Pending then, and the customer can pay it from their account.
+        self::ask_again( $order );
+        $order->update_meta_data( '_mshield_hold', 'paid' );
+
+        // Even then, because a free trial can turn out to need a card once
+        // WooCommerce Subscriptions has had its turn.
+        //
         // Remember why, so the substituted handler can write the note.
         $order->update_meta_data( '_mshield_detain_reason', $reason );
         $order->save();
@@ -490,7 +583,7 @@ class response {
      * Stand in for the payment gateway on a detained Store API checkout.
      *
      * Reports success without any outbound request, and moves the order to
-     * on-hold now that the route has already committed to the payment branch.
+     * Needs Review now that the route has already committed to the payment branch.
      *
      * @since   1.9.0
      *
@@ -529,10 +622,17 @@ class response {
 
         self::mark_detained( $order, (string) $order->get_meta( '_mshield_detain_reason' ) );
 
+        $url = apply_filters( 'mshield_detained_redirect', $order->get_checkout_order_received_url(), $order );
+
         if( is_object( $result ) && method_exists( $result, 'set_redirect_url' ) ) {
-            $result->set_redirect_url(
-                apply_filters( 'mshield_detained_redirect', $order->get_checkout_order_received_url(), $order )
-            );
+            $result->set_redirect_url( $url );
+        }
+
+        // What the gateway would have answered. Stripe's checkout script reads
+        // the redirect from here, and without it showed the shopper an error
+        // on an order that had been accepted.
+        if( is_object( $result ) && method_exists( $result, 'set_payment_details' ) ) {
+            $result->set_payment_details( [ 'result' => 'success', 'redirect' => $url ] );
         }
 
         if( is_object( $result ) && method_exists( $result, 'set_status' ) ) {
@@ -555,7 +655,17 @@ class response {
      */
     private static function mark_detained( $order, $reason ) {
 
-        $note = __( 'MightyShield: held for review before payment. No charge has been attempted and the payment processor was never contacted.', 'mighty-shield' );
+        // One from an earlier try must not go through now.
+        $tried  = ai_capture::was_tried( $order ) || (string) $order->get_meta( '_mshield_hold' ) === 'authorized';
+        $closed = ai_capture::close_unfinished( $order );
+
+        if( ! $closed ) {
+            $note = __( 'MightyShield: held for review before payment. An earlier payment for this order may have gone through, and was not cancelled. Check with your payment processor before you decide.', 'mighty-shield' );
+        } elseif( $tried ) {
+            $note = __( 'MightyShield: held for review before payment. This payment was stopped before it reached the payment processor, and nothing is left of any earlier one.', 'mighty-shield' );
+        } else {
+            $note = __( 'MightyShield: held for review before payment. No charge has been attempted and the payment processor was never contacted.', 'mighty-shield' );
+        }
 
         if( $reason !== '' ) {
             $note .= ' ' . $reason;
@@ -563,10 +673,14 @@ class response {
 
         $order->update_meta_data( '_mshield_detained', 'yes' );
         $order->update_meta_data( '_mshield_flagged', 'detained' );
+        // For the screens staff decide on, which must not call it unpaid.
+        $order->update_meta_data( '_mshield_unsettled', $closed ? '' : 'yes' );
+        // From an earlier try whose card was declined, or detain_store_api().
+        $order->delete_meta_data( '_mshield_hold' );
         $order->add_order_note( $note );
 
         // update_status() saves, so no separate save() call is needed.
-        $order->update_status( 'on-hold', __( 'MightyShield: detained for review.', 'mighty-shield' ) );
+        $order->update_status( hold::STATUS, __( 'MightyShield: detained for review.', 'mighty-shield' ) );
 
         delete_transient( 'mshield_ai_pending_count' );
 
@@ -793,11 +907,12 @@ class response {
     /**
      * Reserve the funds without taking them, then hold the order.
      *
-     * The gateway is asked to authorize rather than charge, and it sets the
-     * order On-hold itself once it does. MightyShield must NOT set On-hold
-     * here: woocommerce_valid_order_statuses_for_payment is [pending, failed],
-     * so an order already On-hold gets neither a capture nor an authorization —
-     * it simply never pays.
+     * The gateway is asked to authorize rather than charge, and moves the
+     * order on itself once it does, which is when hold::before_save() sends it
+     * to Needs Review. An order still Pending must NOT be moved here:
+     * woocommerce_valid_order_statuses_for_payment is [pending, failed], so a
+     * held order gets neither a capture nor an authorization — it simply never
+     * pays.
      *
      * Approving later captures; refusing voids, with nothing to refund.
      *
@@ -811,16 +926,24 @@ class response {
 
         if( ! is_a( $order, 'WC_Order' ) ) return false;
 
-        $applied = ai_capture::force_auth_only( $order );
+        self::ask_again( $order );
+        if( self::approval_stands( $order ) ) return self::note_approval( $order );
+
+        // One that was made to charge must not be picked up again, or finished
+        // in another tab. If it cannot be stopped, nor can this be reserved.
+        $applied = ai_capture::force_auth_only( $order ) && ( hold::is_placed( $order ) || ai_capture::close_unfinished( $order, (string) $order->get_payment_method() ) );
 
         $order->update_meta_data( '_mshield_hold', $applied ? 'authorized' : 'unavailable' );
         $order->update_meta_data( '_mshield_flagged', 'risk_hold' );
         $order->add_order_note( 'MightyShield: ' . (
             $applied
-                ? __( 'Held for review. The card was authorized but not charged. Approving captures the payment; refusing voids it with nothing to refund.', 'mighty-shield' )
-                : __( 'Held for review. This payment method cannot authorize without charging, so it was handled as a hold before payment instead.', 'mighty-shield' )
+                ? __( 'Held for review. The payment method was asked to reserve the money, not take it. Approving takes it; refusing releases it.', 'mighty-shield' )
+                : __( 'Held for review. This payment could not be reserved without charging, so it was handled as a hold before payment instead.', 'mighty-shield' )
         ) . ( $reason !== '' ? ' ' . $reason : '' ) );
         $order->save();
+
+        // A background review can get here after the card was reserved.
+        if( $applied ) hold::if_placed( $order->get_id() );
 
         delete_transient( 'mshield_ai_pending_count' );
 
@@ -839,12 +962,78 @@ class response {
     }
 
     /**
+     * Clear an approval that was given before payment.
+     *
+     * Whoever gave it could not have known what the card would turn out to be.
+     * That needs a fresh decision. Once only: approving it again releases this
+     * hold and settles it.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     */
+    private static function ask_again( $order ) {
+
+        if( self::reopens( $order ) ) $order->update_meta_data( '_mshield_review', '' );
+
+    }
+
+    /**
+     * Whether ask_again() would clear this order's approval.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    private static function reopens( $order ) {
+
+        return ! self::is_deciding()
+            && (string) $order->get_meta( '_mshield_detained' ) === 'released'
+            && (string) $order->get_meta( '_mshield_hold' ) === '';
+
+    }
+
+    /**
+     * Whether somebody has let this order go, and a new hold would do nothing.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool
+     */
+    public static function approval_stands( $order ) {
+
+        if( (string) $order->get_meta( '_mshield_ai_decision' ) !== '' ) return true;
+
+        return ! \in_array( (string) $order->get_meta( '_mshield_review' ), [ '', 'fraud' ], true ) && ! self::reopens( $order );
+
+    }
+
+    /**
+     * Say why an order that would be held is not.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @return  bool    Always true: there is nothing left to arrange.
+     */
+    private static function note_approval( $order ) {
+
+        $order->add_order_note( 'MightyShield: ' . __( 'This rating would hold the order, but somebody has already approved it. It goes ahead and is paid as usual.', 'mighty-shield' ) );
+        $order->save();
+
+        return true;
+
+    }
+
+    /**
      * Take the payment in full, then hold the order before fulfilment.
      *
-     * The status change has to wait for woocommerce_payment_complete — setting
-     * On-hold any earlier stops the payment happening at all, for the same
-     * reason as hold_authorized(). So this registers the hold and lets the
-     * charge run first.
+     * The status change has to wait for the payment — holding the order any
+     * earlier stops the payment happening at all, for the same reason as
+     * hold_authorized(). So this marks the order as due to be held, and
+     * hold::before_save() holds it when the gateway moves it.
      *
      * @since   1.9.1
      *
@@ -856,28 +1045,21 @@ class response {
 
         if( ! is_a( $order, 'WC_Order' ) ) return false;
 
+        self::ask_again( $order );
+        if( self::approval_stands( $order ) ) return self::note_approval( $order );
+
         $order->update_meta_data( '_mshield_hold', 'paid' );
         $order->update_meta_data( '_mshield_flagged', 'risk_hold' );
-        $order->add_order_note( 'MightyShield: ' . __( 'Held for review after payment. The money has been taken but the order will not be fulfilled until you release it.', 'mighty-shield' ) . ( $reason !== '' ? ' ' . $reason : '' ) );
+        // Nothing about the money: a card has not been charged yet when this is
+        // written, and cash on delivery will not be. The panel reads what is true.
+        $order->add_order_note( 'MightyShield: ' . __( 'Held for review. Do not ship this order until somebody approves it.', 'mighty-shield' ) . ( $reason !== '' ? ' ' . $reason : '' ) );
         $order->save();
 
-        // No add_action here. It used to register hold_after_payment() for
-        // this request only, which worked when the gateway confirmed payment
-        // inside the checkout request and silently did nothing when it did
-        // not: a Stripe webhook, a 3-D Secure return, a PayPal IPN all arrive
-        // in a later request where nothing was listening, so the order went to
-        // Processing and shipped with "held for review" written on it. The
-        // hook is registered at load, for every request, and reads the meta
-        // set above.
-        //
-        // Unless the payment has ALREADY been confirmed. The card verdict
-        // arrives from the processor after payment_complete() has fired the
-        // only hooks that hold, so waiting for a transition that has passed
-        // left the order in Processing with a note saying it was held. Hold
-        // it now; the function guards on status and on a reviewer's decision.
-        if( $order->is_paid() || $order->get_date_paid() ) {
-            self::hold_after_payment( $order->get_id() );
-        }
+        // The card verdict and the background review arrive after the gateway
+        // has already moved the order.
+        hold::if_placed( $order->get_id() );
+
+        delete_transient( 'mshield_ai_pending_count' );
 
         db::log_event(
             ip_utils::get_client_ip(),
@@ -901,11 +1083,11 @@ class response {
     private static $deciding = false;
 
     /**
-     * Bracket a reviewer's decision so the hold hook stands aside for it.
+     * Bracket a reviewer's decision so the hold stands aside for it.
      *
      * Used by the order panel around Approve and Block. Both of those move
-     * money and then move the status, and the hold hook runs at priority 999
-     * inside those very transitions.
+     * money and then move the status, and hold::before_save() looks at every
+     * one of those changes.
      *
      * @since   3.0.0
      *
@@ -918,7 +1100,21 @@ class response {
     }
 
     /**
-     * Whether this order is still waiting on a human.
+     * Whether a reviewer's decision is being carried out right now.
+     *
+     * @since   3.2.0
+     *
+     * @return  bool
+     */
+    public static function is_deciding() {
+
+        return self::$deciding;
+
+    }
+
+    /**
+     * Whether MightyShield itself asked for this order to be held, and nobody
+     * has let it go since. Somebody setting the status by hand leaves no mark.
      *
      * The routes that actually HOLD an order, which is a smaller set than the
      * four the Fraud Review queue is built from. An order held at
@@ -939,7 +1135,7 @@ class response {
      * @param   \WC_Order   $order
      * @return  bool
      */
-    private static function awaiting_review( $order ) {
+    public static function is_marked( $order ) {
 
         $hold = (string) $order->get_meta( '_mshield_hold' );
 
@@ -952,71 +1148,69 @@ class response {
     }
 
     /**
-     * Put an order that is still waiting on a reviewer back On hold.
+     * Whether this order is to be held as soon as it is placed. Whether it IS
+     * held is its status: see hold::is_held().
      *
-     * Hooked on payment_complete and on the Processing and Completed
-     * transitions. It used to cover only orders held after payment, so an
-     * order held at authorization -- or detained before payment, or flagged
-     * by the card checks -- could be moved to Completed by hand and would
-     * leave the queue silently, with the authorization neither captured nor
-     * voided: money reserved on the customer's card, the order marked
-     * shipped, and nothing anywhere recording that a reviewer had looked.
+     * @since   3.2.0
      *
-     * @since   1.9.1
-     *
-     * @param   int     $order_id
+     * @param   \WC_Order   $order
+     * @return  bool
      */
-    public static function hold_after_payment( $order_id, $unused = null, $transition = null ) {
+    public static function is_due( $order ) {
 
-        // A reviewer is carrying out their decision right now. Approve
-        // captures the authorization first, and most gateways fire
-        // payment_complete from inside that capture -- before the panel has
-        // had any chance to record the verdict. Without this the hold would
-        // see an order still marked held with nothing decided on it yet and
-        // drag the approval straight back to On hold, in the same request
-        // that told the merchant it was done.
-        if( self::$deciding ) return;
+        // Fraud is a verdict too, and no reason to let it through. It can be
+        // given while the customer is still paying.
+        if( ! \in_array( (string) $order->get_meta( '_mshield_review' ), [ '', 'fraud' ], true ) ) return false;
+        if( (string) $order->get_meta( '_mshield_ai_decision' ) !== '' ) return false;
 
-        $order = wc_get_order( $order_id );
-        if( ! $order ) return;
+        return self::is_marked( $order );
 
-        // A reviewer has already decided. The panel's Approve moves the order
-        // to Processing and this hook fires inside that very transition; until
-        // it checked, the approval was reverted to On hold on the spot, the
-        // panel said "approved", the queue dropped the order, and nothing
-        // could ever ship it.
-        if( (string) $order->get_meta( '_mshield_review' ) !== '' ) return;
+    }
 
-        // Its predecessor, honoured for orders decided before 2.0 upgraded.
-        if( (string) $order->get_meta( '_mshield_ai_decision' ) !== '' ) return;
+    /**
+     * Refuse to move a held order on through the WooCommerce API.
+     *
+     * The WooCommerce app, shipping software and automations all change orders
+     * this way. hold::before_save() would keep the order where it is, but the
+     * app would be told the change went through. Refused here, nothing has been
+     * saved, and the message says where to decide.
+     *
+     * Anything else about the order can still be edited, and it can still be
+     * cancelled or refunded.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order|\WP_Error     $order      With the request's changes on it, unsaved.
+     * @param   \WP_REST_Request        $request
+     * @param   bool                    $creating
+     * @return  \WC_Order|\WP_Error
+     */
+    public static function refuse_held_update( $order, $request, $creating = false ) {
 
-        if( ! self::awaiting_review( $order ) ) return;
+        if( $creating || ! $order instanceof \WC_Order ) return $order;
 
-        if( $order->get_status() === 'on-hold' ) return;
+        // Read again: $order already carries what this request sends, so asking
+        // it would let the request clear its own hold.
+        $stored = wc_get_order( $order->get_id() );
 
-        // A status changed by hand is re-held too, and told why. For a
-        // moment this branch released the hold instead, reasoning that a
-        // person had looked at the order -- but WooCommerce marks a bulk
-        // edit, a REST update and a bookkeeper confirming a bank transfer as
-        // manual as well, and none of those is a review. The safe direction
-        // is to keep holding and point at the panel, where Approve releases
-        // the hold in one click and records the decision.
-        $manual = is_array( $transition ) && ! empty( $transition['manual'] );
+        if( ! hold::is_held( $stored ) ) return $order;
 
-        // The authorized case gets its own sentence: the money is reserved and
-        // not taken, so completing the order by hand does not charge anybody.
-        // A merchant who is not told that will ship against a capture that
-        // never happened.
-        $held_at_auth = (string) $order->get_meta( '_mshield_hold' ) === 'authorized';
+        $to = (string) $request['status'];
 
-        $order->update_status( 'on-hold', $manual
-            ? ( $held_at_auth
-                ? __( 'MightyShield: held for review. The card was authorized but never charged, so this order has not been paid for; approve it from the MightyShield panel on this order, or from the Fraud Review queue, to capture the payment and release it.', 'mighty-shield' )
-                : __( 'MightyShield: held for review. This order has not been reviewed; approve it from the MightyShield panel on this order, or from the Fraud Review queue, to release it.', 'mighty-shield' ) )
-            : __( 'MightyShield: held for review.', 'mighty-shield' )
+        $moves_on = $to !== '' && $to !== hold::STATUS && ! hold::may_leave( $to );
+
+        if( ! $moves_on && true !== $request['set_paid'] ) return $order;
+
+        return new \WP_Error(
+            'mshield_order_held',
+            sprintf(
+                /* translators: 1: order number, 2: link to the review page. */
+                __( 'Order #%1$s is held for review, so its status was not changed. Approve or deny it here first: %2$s', 'mighty-shield' ),
+                $stored->get_order_number(),
+                \MightyShield\Admin\fraud_review::order_url( $stored )
+            ),
+            [ 'status' => 409 ]
         );
-
-        delete_transient( 'mshield_ai_pending_count' );
 
     }
 
@@ -1133,8 +1327,12 @@ class response {
                 break;
 
             case actions::HOLD_AUTHORIZED:
-                // Already reserved and held: nothing further to arrange.
-                if( $order->get_meta( '_mshield_hold' ) === 'authorized' ) break;
+                // Already reserved and held: nothing further to arrange. One
+                // still waiting to be paid is on a second card after the first
+                // was declined, and that one has to be reserved as well. Outside
+                // a checkout this is a late answer about a payment on its way:
+                // stopping it now would throw away the customer's reservation.
+                if( $order->get_meta( '_mshield_hold' ) === 'authorized' && ( hold::is_placed( $order ) || ! self::at_checkout() ) ) break;
                 if( self::hold_authorized( $order, $reason ) ) break;
 
                 // The processor could not reserve without charging. The note
@@ -1142,11 +1340,7 @@ class response {
                 // payment instead -- so hold it before payment instead. This
                 // used to return here with the order charged in full and on
                 // its way, and the note describing a hold that never happened.
-                if( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
-                    self::detain_store_api( $order, $reason );
-                } else {
-                    self::detain_classic( $order, $reason );
-                }
+                self::detain( $order, $reason );
                 break;
 
             case actions::HOLD_PAID:
@@ -1156,11 +1350,7 @@ class response {
             case actions::HOLD_UNPAID:
                 // Terminates the request on classic checkout, so it must be
                 // last and the caller must have finished persisting.
-                if( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
-                    self::detain_store_api( $order, $reason );
-                } else {
-                    self::detain_classic( $order, $reason );
-                }
+                self::detain( $order, $reason );
                 break;
 
             case actions::REJECT:
@@ -1180,11 +1370,7 @@ class response {
                 // and a human decides.
                 $order->add_order_note( 'MightyShield: ' . __( 'This order was set to be refused before it was created, but it already existed by the time the decision ran. It has been held for review instead, and nothing has been charged.', 'mighty-shield' ) );
 
-                if( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
-                    self::detain_store_api( $order, $reason );
-                } else {
-                    self::detain_classic( $order, $reason );
-                }
+                self::detain( $order, $reason );
                 break;
 
             case actions::NONE:

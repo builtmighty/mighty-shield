@@ -245,6 +245,7 @@ class settings {
         'mshield_smarty_enabled',           // smarty_address_verifier
         'mshield_smarty_auth_id',           // smarty, once enabled
         'mshield_smarty_auth_token',        // smarty, once enabled
+        'mshield_held_moved',               // hold, whether old holds have been moved
     ];
 
     /**

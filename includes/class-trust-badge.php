@@ -229,6 +229,46 @@ class trust_badge {
     }
 
     /**
+     * The rating to show for an order.
+     *
+     * An order a reviewer has approved or marked clean shows as trusted: the
+     * checks were overruled, and a list of settled orders still in red reads
+     * as work nobody has done. Only what is SHOWN changes. The stored rating
+     * is what the checks said, and the tuning report and the forecast measure
+     * the checks by it.
+     *
+     * An order held again since has a new question on it, so it shows its own
+     * rating until that is answered.
+     *
+     * @since   3.2.0
+     *
+     * @param   \WC_Order   $order
+     * @param   float       $trust  Stored trust rating.
+     * @param   string      $level  Stored risk level key.
+     * @return  array   [ trust, level, note ]. The note says what the checks
+     *                  gave it, or is '' when the stored rating is shown.
+     */
+    public static function shown( $order, $trust, $level ) {
+
+        if( $level === risk_levels::TRUSTED || hold::is_held( $order )
+            || \MightyShield\Protection\outcomes::verdict( $order ) !== 'clean' ) {
+            return [ (float) $trust, $level, '' ];
+        }
+
+        return [
+            (float) risk_levels::BASELINE,
+            risk_levels::TRUSTED,
+            sprintf(
+                /* translators: 1: trust rating, 2: risk level name. */
+                __( 'Trusted because a reviewer cleared it. The checks rated it %1$d of 100: %2$s.', 'mighty-shield' ),
+                (int) round( (float) $trust ),
+                risk_levels::exists( $level ) ? risk_levels::label( $level ) : __( 'unknown', 'mighty-shield' )
+            ),
+        ];
+
+    }
+
+    /**
      * The six spans of the trust scale, derived from the configured thresholds.
      *
      * Follows risk_levels::from_trust()'s own rule — most severe first, each

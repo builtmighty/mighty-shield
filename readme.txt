@@ -4,7 +4,7 @@ Donate link: https://builtmighty.com
 Tags: woocommerce, security, firewall, fraud, card-testing
 Requires at least: 6.6
 Tested up to: 7.1
-Stable tag: 3.1.0
+Stable tag: 3.2.0
 Requires PHP: 8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -192,6 +192,50 @@ MightyShield answers WordPress's personal data export and erase requests from **
 Fixes three network checks that had never worked and removes a blocking request from every checkout. Adds billing-vs-delivery, country and phone checks, richer allow and block lists, low-rating alerts, and a pass that rates your existing orders so a new install starts out knowing your customers. If you want the network checks back, set a free MaxMind licence key under WooCommerce > Settings > Integrations.
 
 == Changelog ==
+
+= 3.2.0 =
+* New: orders MightyShield holds have their own status, Needs Review, instead of On hold. They go straight to it, without passing through Processing or On hold, so the emails, app alerts and card charges those set off never start. You can also set it by hand on any order to stop it. Customers see On hold in their account.
+* New: approving an order sends it where it was heading, and WooCommerce's own emails go out then, once each. A bank transfer goes to On hold to wait for the money.
+* New: a customer whose order is held at checkout gets a plain receipt that does not mention the review, in place of WooCommerce's "on hold" email. Turn it off under WooCommerce > Settings > Emails.
+* New: rate past orders from WP-CLI, with `wp mighty-shield backfill start`, `status` and `stop`.
+* Changed: an order you approve or mark Clean now shows as Trusted, so it no longer looks like a bad order still waiting on you. The rating the checks gave it is shown on the order and when you point at the rating in the orders list, and the reports still use it.
+* Changed: undecided orders that earlier versions left On hold move to Needs Review once, in the background, with a note and no emails.
+* Changed: deactivating MightyShield puts held orders back On hold, because WooCommerce hides orders whose status it does not recognise. Deactivate it before going back to an older version.
+* Fixed: changing a held order's status in wp-admin could charge a reserved card before the order was held again. Only approving, blocking, cancelling or refunding takes an order out of Needs Review now.
+* Fixed: with the block checkout and Stripe, a customer whose order was held before payment saw an error although the order had been placed.
+* Fixed: WooCommerce's "New order" email went out for orders MightyShield was holding, so stores that pack and ship from that email could ship an order suspected of fraud. It is now held back until somebody approves the order, and sent then. An order approved before payment sends it once the customer pays.
+* New: staff are emailed to review each held order, with the reason, the rating, what happened to the money, and buttons to approve or deny. It goes to whoever gets the New order email unless you choose otherwise, under WooCommerce > Settings > Emails. An order held after its New order email went out sends a "Stop, do not ship" version. After 25 in an hour you get one pointing at the queue instead.
+* New: a page for reviewing one order that fits a phone. The buttons in the email open it. You sign in and confirm there, so opening or forwarding the email never approves anything.
+* New: orders with a card check or a background AI review still running wait for it before the New order email is sent, for about ten minutes at most.
+* Changed: a held order can no longer be moved to Processing or Completed from the WooCommerce app, shipping software or anything else that uses the WooCommerce API. The change is refused with a link to the review page. Before, the card could be charged and the customer told their order was on its way before MightyShield put the order back on hold. The link is also in the order's private notes, which the app shows.
+* Changed: an order that gets a review email no longer also sends the low-rating alert.
+* Fixed: a background AI review that held an unpaid order ended its own background job partway through, which left the order in the review queue and stopped other jobs waiting behind it.
+* Fixed: a background AI review could hold an order while the customer was still answering their bank's 3-D Secure prompt. The payment went through, but the order said nothing had been charged and that there was nothing to refund.
+* Fixed: Approve or Block on an order somebody else had already decided is now refused. Approving an order that had just been blocked could take it out of Cancelled.
+* Fixed: clicking Approve twice, or two people deciding at the same moment, could run the decision twice and email the customer twice. One decision is made at a time now.
+* Fixed: Block on a card reserved through the official Stripe plugin released the money but left the order waiting in the queue. Stripe is asked whether the money was released, and the order is cancelled when it was.
+* Fixed: on stores using WooCommerce's older order storage, orders that were flagged but not held never appeared in Fraud Review.
+* Fixed: with WooCommerce Subscriptions, holding an order marked every renewal of its subscription to be held as well, even after the order was approved.
+* Fixed: on the block checkout, an order with nothing to pay was not held when its rating said to hold it before payment.
+* Fixed: an order approved before payment is held again when the card it is then paid with fails its checks. It used to go through.
+* Fixed: with Payment Plugins for Stripe, a reserved payment captured in the Stripe dashboard still read as reserved, so approving it tried to take the money again.
+* Fixed: an order whose payment MightyShield cannot confirm says to check with your payment processor. It used to say there was nothing to refund.
+* Fixed: with WooCommerce Subscriptions and the classic checkout, an order held before payment never got its subscription, so a customer who was approved and paid once was never billed again.
+* Fixed: an order marked Fraud while the customer was still paying went through when the payment arrived. It is held now.
+* Fixed: when a card was declined and the customer tried another on an order set to be reserved only, the second card was charged in full. That includes Payment Plugins for Stripe, which has a pay route of its own. If the customer switches to a payment method that cannot reserve, the order is held before payment instead.
+* Fixed: a payment left unfinished, such as a bank prompt open in another tab, could still be completed after the order was held. It is cancelled now with the official Stripe plugin, Payment Plugins for Stripe and WooPayments. That covers every payment the order was started with, not only the last. If one cannot be cancelled, the order tells you to check with your payment processor first, and so does the message with the payment link after you approve it.
+* Fixed: after you approved an order held before payment, the payment link could pick up a reservation from an earlier try instead of charging. If nobody captured it, the store was never paid. That reservation is released now when the customer pays from the link, so the link always takes the payment.
+* Fixed: money a customer had already agreed to reserve could be released when they tried again, or when a card check or a background AI review ran late. It is left alone now while the order waits for your decision. If the customer changed payment method in between, the order tells you to check with your payment processor, because Block cannot release that one for you.
+* Fixed: a second try that rated better could turn an order set to be reserved only into a full charge.
+* Fixed: an order set to be reserved only was charged in full when it was paid through Stripe's Adaptive Pricing. It is held before payment now.
+* Fixed: a store with payment capture code of its own could override MightyShield, so an order it was to reserve was charged.
+* Fixed: an order you had already approved, and that rated badly on another try, got a note saying it was held. The note now says your approval stands.
+* Fixed: a blocked IP address could reach the block checkout by writing its web address in different capitals.
+* Fixed: with Payment Plugins for Stripe, a customer trying to pay for a held order was told its status was Needs Review.
+* Fixed: with Payment Plugins for Stripe, an order set to be held before payment could be charged and sent on its way, because that plugin runs the checkout in a way MightyShield did not recognise.
+* Fixed: a background AI review that ran late could put an order somebody had already approved back on hold.
+* Fixed: with Payment Plugins for Stripe, blocking an order whose reserved payment had already been captured said there was nothing to refund, when the gateway had refunded it.
+* Fixed: the Approve button on the order screen, and other blue buttons in MightyShield, turned white with white text when you pointed at them.
 
 = 3.1.0 =
 * Fixed: a real customer who was refused a few times could never check out again. Every refusal counted against their email, phone and address forever, so after three they were marked as having a poor history, which got them refused again. Refusals now fade, losing half their weight every seven days, and retries within the same hour count once. A customer who was only ever refused is back to normal within a few weeks without anybody doing anything. Existing customers are converted on upgrade.

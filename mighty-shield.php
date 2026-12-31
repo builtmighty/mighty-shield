@@ -3,7 +3,7 @@
  * Plugin Name:       MightyShield
  * Plugin URI:        https://builtmighty.com
  * Description:       Scores every WooCommerce order against 57 fraud checks, optionally reviews it with an AI model, and then acts once — hold, challenge, refuse, or let through.
- * Version:           3.1.0
+ * Version:           3.2.0
  * Requires at least: 6.6
  * Requires PHP:      8.1
  * Requires Plugins:  woocommerce
@@ -48,7 +48,7 @@ if( ! defined( 'WPINC' ) ) { die; }
  *
  * @since   1.0.0
  */
-define( 'MSHIELD_VERSION', '3.1.0' );
+define( 'MSHIELD_VERSION', '3.2.0' );
 define( 'MSHIELD_NAME', 'mighty-shield' );
 define( 'MSHIELD_PATH', trailingslashit( plugin_dir_path( __FILE__ ) ) );
 define( 'MSHIELD_URI', trailingslashit( plugin_dir_url( __FILE__ ) ) );
@@ -170,6 +170,9 @@ function activation() {
           || ( false !== get_option( 'mshield_ip_whitelist', false ) );
 
     require_once MSHIELD_PATH . 'includes/class-db.php';
+
+    // Switched off and straight back on: held orders need not wait.
+    if( strpos( (string) get_option( 'mshield_held_moved', '' ), 'off:' ) === 0 ) delete_option( 'mshield_held_moved' );
 
     if( $prior ) {
         // A store with history: converge the schema the same way an update
@@ -589,12 +592,42 @@ function maybe_upgrade() {
 }
 
 /**
+ * Put this site's held orders back On hold.
+ *
+ * @since   3.2.0
+ */
+function put_held_orders_back() {
+
+    // Never set up on this site, so it has no orders.
+    if( ! get_option( 'woocommerce_db_version' ) ) return;
+
+    // Not loaded when WooCommerce is off here. On a network this is the main
+    // site, and the site being put back may well have it on.
+    require_once MSHIELD_PATH . 'includes/class-hold.php';
+
+    \MightyShield\Includes\hold::put_back();
+
+}
+
+/**
  * On deactivation.
  *
  * @since   1.0.0
  */
 register_deactivation_hook( __FILE__, '\MightyShield\deactivation' );
-function deactivation() {
+function deactivation( $network_wide = false ) {
+
+    // Held orders first, while the plugin can still name their status. On a
+    // network this hook runs on the main site only, whichever sites have them.
+    if( is_multisite() && $network_wide ) {
+        foreach( get_sites( [ 'fields' => 'ids', 'number' => 0 ] ) as $blog_id ) {
+            switch_to_blog( $blog_id );
+            put_held_orders_back();
+            restore_current_blog();
+        }
+    } else {
+        put_held_orders_back();
+    }
 
     // Clear scheduled cron events.
     wp_clear_scheduled_hook( 'mshield_daily_cleanup' );
@@ -610,6 +643,8 @@ function deactivation() {
     wp_clear_scheduled_hook( 'mshield_backfill_batch' );
     if( function_exists( 'as_unschedule_all_actions' ) ) {
         as_unschedule_all_actions( 'mshield_backfill_batch' );
+        // New order emails waiting for a check that will not run now.
+        as_unschedule_all_actions( 'mshield_send_new_order' );
     }
 
 }
@@ -665,12 +700,14 @@ function load() {
     require_once MSHIELD_PATH . 'includes/gateways/class-adapter-stripe.php';
     require_once MSHIELD_PATH . 'includes/gateways/class-adapter-skyverge.php';
     require_once MSHIELD_PATH . 'includes/class-gateways.php';
+    require_once MSHIELD_PATH . 'includes/class-hold.php';
     require_once MSHIELD_PATH . 'includes/class-response.php';
+    require_once MSHIELD_PATH . 'includes/class-review-email.php';
     require_once MSHIELD_PATH . 'includes/class-ai-detection.php';
     require_once MSHIELD_PATH . 'includes/class-entities.php';
     require_once MSHIELD_PATH . 'includes/class-customer-standing.php';
     // outcomes lives under protection/ but is needed on every request:
-    // on_paid(), credit_settled_orders() and hold_after_payment's neighbours
+    // on_paid(), credit_settled_orders() and their neighbours
     // are hooked below unconditionally, and with protection set to Disabled
     // the file was only loaded for the admin -- so every payment confirmation
     // on a Disabled store fatalled inside WP_Hook on an unknown class.
@@ -767,16 +804,21 @@ function load() {
     add_action( 'init', [ '\MightyShield\Includes\entities', 'maybe_rehash_addresses' ], 20 );
     add_action( 'mshield_daily_cleanup', [ '\MightyShield\Includes\entities', 'maybe_rehash_addresses' ] );
 
-    // Hold-after-payment, for every request. The gateway confirms payment
-    // wherever it confirms it -- in the checkout request, in a webhook, on the
-    // return from a 3-D Secure redirect -- and the hold has to be waiting in
-    // all of them. It reads the order's own meta, so it is a no-op on any
-    // order that was not held.
-    // Three arguments: the status hooks pass the transition, whose 'manual'
-    // flag is how the hold tells a human's status change from the gateway's.
-    add_action( 'woocommerce_payment_complete', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
-    add_action( 'woocommerce_order_status_processing', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
-    add_action( 'woocommerce_order_status_completed', [ '\MightyShield\Includes\response', 'hold_after_payment' ], 999, 3 );
+    // The Needs Review status and the holding itself, for every request. The
+    // gateway confirms payment wherever it confirms it -- in the checkout
+    // request, in a webhook, on the return from a 3-D Secure redirect -- and
+    // the hold has to be waiting in all of them. It reads the order's own
+    // meta, so it does nothing to an order that was not held.
+    \MightyShield\Includes\hold::register();
+    \MightyShield\Includes\ai_capture::init();
+
+    // The WooCommerce app and other API users, stopped before the change
+    // rather than after it.
+    add_filter( 'woocommerce_rest_pre_insert_shop_order_object', [ '\MightyShield\Includes\response', 'refuse_held_update' ], 10, 3 );
+
+    // What staff are emailed about a held order. Beside the hold for the same
+    // reason: an order that is held stays held with protection switched off.
+    \MightyShield\Includes\review_email::register();
 
     // A paid order is what earns an identity its history. The recorder links
     // an order at checkout but no longer counts it; the count arrives with the
@@ -828,6 +870,12 @@ function load() {
     // resume, whether or not protection is switched on. It takes no action on
     // any order — see includes/class-backfill.php.
     \MightyShield\Includes\backfill::register();
+
+    // The same pass from a terminal.
+    if( defined( 'WP_CLI' ) && WP_CLI ) {
+        require_once MSHIELD_PATH . 'includes/class-cli-backfill.php';
+        \WP_CLI::add_command( 'mighty-shield backfill', '\MightyShield\Includes\cli_backfill' );
+    }
 
     // Always load admin page so settings are accessible.
     if( is_admin() ) {
